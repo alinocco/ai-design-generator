@@ -57,8 +57,8 @@ CATALOG: dict[str, Spec] = {s.type: s for s in [
     # санузел
     Spec("bathtub", "Ванна", ((1700, 750), (1500, 700), (1400, 700)), clear_front=600, plumbing=True),
     Spec("shower", "Душевая", ((900, 900), (800, 800)), clear_front=600, plumbing=True),
-    Spec("toilet", "Унитаз", ((400, 650),), clear_front=600, plumbing=True),
-    Spec("sink", "Раковина", ((600, 450), (500, 400)), clear_front=600, plumbing=True),
+    Spec("toilet", "Унитаз", ((400, 650), (360, 550)), clear_front=600, plumbing=True),
+    Spec("sink", "Раковина", ((600, 450), (500, 400), (400, 350)), clear_front=600, plumbing=True),
     Spec("washer", "Стиральная машина", ((600, 600),), clear_front=600, plumbing=True),
     # прихожая
     Spec("hall_wardrobe", "Шкаф в прихожей", ((1200, 450), (800, 450)), clear_front=700),

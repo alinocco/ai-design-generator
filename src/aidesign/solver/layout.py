@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..catalog import CATALOG, HOME_ROOMS, Request, program_for
-from ..geometry.clearance import MIN_PASSAGE_MM, WET_PASSAGE_MM, WET_ROOMS, check_layout
+from ..geometry.clearance import WET_PASSAGE_MM, WET_ROOMS, check_layout
 from ..geometry.core import room_area_m2
 from ..geometry.validate import Issue
 from ..schemas import Brief, Constraint, ConstraintSource, Item, Layout, Plan, Rule
@@ -180,7 +180,7 @@ def generate_layout(
             passage = (
                 WET_PASSAGE_MM
                 if plan.room(room_id).type in WET_ROOMS
-                else MIN_PASSAGE_MM
+                else plan.passage_mm
             )
             have = {
                 c.subject: c.params.get("mm", 0)
@@ -335,6 +335,56 @@ def generate_layout(
             rr.items = [i for i in rr.items if i not in chosen]
             layout.items = [i for i in layout.items if i not in chosen]
             current = best
+    # Финальная попытка на более мелкой сетке в малых комнатах.
+    # Не уменьшаем отступы. Сравниваем доступность и комплектность.
+    if critic_rounds:
+        for index, old in enumerate(results):
+            rid = old.room_id
+            reqs, _, fixed = jobs[rid]
+            cons = _room_constraints(constraints, rid)
+
+            def grade(rr, fixed=fixed):
+                local = check_layout(plan, Layout(items=fixed + rr.items))
+                return (
+                    sum(i.level == "error" for i in local),
+                    len(rr.unplaced),
+                    sum(i.code == "no_passage" for i in local),
+                    -len(rr.items),
+                )
+
+            best = grade(old)
+            if not any(best[:3]):
+                continue
+            wet = plan.room(rid).type in WET_ROOMS
+            grids = (20, 10, 25) if wet and room_area_m2(plan.room(rid)) < 12 else (25,)
+            for j, g in enumerate(grids):
+                rr = solve_room(
+                    plan,
+                    rid,
+                    reqs,
+                    cons,
+                    fixed=fixed,
+                    time_limit=time_limit,
+                    seed=seed + j + 1,
+                    avoid=avoid_by_room.get(rid),
+                    grid=g,
+                    compact=j != 1,
+                )
+                if rr.status not in ("OPTIMAL", "FEASIBLE") or not set(
+                    rr.unplaced
+                ) <= set(old.unplaced):
+                    continue
+                quality = grade(rr)
+                if quality >= best or quality[2] > best[2]:
+                    continue
+                best = quality
+                layout.items = (
+                    [i for i in layout.items if i.room != rid] + fixed + rr.items
+                )
+                results[index] = old = rr
+                rr.notes.append(f"Критик подобрал вариант с шагом {g} мм")
+                if not any(best[:3]):
+                    break
     issues = check_layout(plan, layout)
     for rr in results:
         for key in rr.unplaced:

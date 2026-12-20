@@ -15,7 +15,9 @@ KITCHENS = {RT.kitchen, RT.kitchen_living}
 
 
 def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
-    findings = []
+    from .standards import screen
+
+    findings = screen(plan, layout)
 
     def flag(code, obj, message, level="warning"):
         findings.append(Issue(code=code, level=level, object_id=obj, message=message))
@@ -41,7 +43,9 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
             None,
             "Несущая способность части стен неизвестна. Изменение проёмов требует обследования.",
         )
-    if not any(f.kind == "gas" for f in plan.fixtures):
+    if not any(f.kind == "gas" for f in plan.fixtures) and not any(
+        r.burners for r in plan.rooms
+    ):
         flag(
             "unknown_gas",
             None,

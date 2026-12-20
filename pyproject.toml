@@ -13,7 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-studio = ["streamlit>=1.55", "plotly>=6", "trimesh>=4.5", "mapbox-earcut>=1.0"]
+studio = ["pypdfium2>=4.30", "streamlit>=1.55", "plotly>=6", "trimesh>=4.5", "mapbox-earcut>=1.0"]
 recognition = [
     "opencv-python-headless>=4.9",
     "rapidocr-onnxruntime>=1.3",

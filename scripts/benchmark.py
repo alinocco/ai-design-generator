@@ -11,7 +11,7 @@ writer = csv.writer(sys.stdout, lineterminator="\n")
 writer.writerow(["plan", "rooms", "missing_rooms", "errors", "passage", "items"])
 for path in sorted(Path("data/resplan").glob("*.json"))[:60]:
     plan = Plan.model_validate_json(path.read_bytes())
-    result = generate_layout(plan, time_limit=1)
+    result = generate_layout(plan, time_limit=2)
     writer.writerow(
         [
             path.stem,

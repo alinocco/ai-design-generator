@@ -51,7 +51,7 @@ def check_layout(plan: Plan, layout: Layout, min_passage: float | None = None) -
         room = room_polygon(plan.room(room_id))
         polys = {it.id: item_polygon(it) for it in items}
         passage = min_passage or (WET_PASSAGE_MM if plan.room(room_id).type in WET_ROOMS
-                                  else MIN_PASSAGE_MM)
+                                  else plan.passage_mm)
 
         for it in items:
             if not room.buffer(1).contains(polys[it.id]):

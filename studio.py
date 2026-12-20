@@ -10,6 +10,7 @@ from shapely.geometry import Polygon
 
 from aidesign.agents import LLMError, Orchestrator, make_client
 from aidesign.agents.controls import command
+from aidesign.agents.local_text import parse_local
 from aidesign.agents.norms import review
 from aidesign.catalog import CATALOG, HOME_ROOMS
 from aidesign.geometry.clearance import check_layout
@@ -37,7 +38,11 @@ h1,h2,h3{letter-spacing:-.03em}
 
 
 @st.cache_data(show_spinner="Обмерщик распознаёт помещения…")
-def read_plan(data, suffix):
+def read_plan(data, suffix, page=1):
+    if suffix == ".pdf":
+        from aidesign.render.pdf_input import plan_image
+
+        data, suffix = plan_image(data, page), ".png"
     if suffix == ".json":
         obj = json.loads(data)
         return Plan.model_validate(obj.get("plan", obj))
@@ -52,11 +57,15 @@ def read_plan(data, suffix):
 def start():
     st.subheader("Новый проект")
     f = st.file_uploader(
-        "План · JSON, PNG или JPEG", type=["json", "png", "jpg", "jpeg"]
+        "План · JSON, PNG, JPEG или PDF", type=["json", "png", "jpg", "jpeg", "pdf"]
     )
+    page = 1
+    if f and f.name.lower().endswith(".pdf"):
+        page = int(st.number_input("Страница с планом", min_value=1, value=1))
+        st.caption("Выберите отдельный план без других чертежей на листе.")
     lower = st.file_uploader("Этаж снизу · совмещённый JSON", type=["json"])
     p = (
-        read_plan(f.getvalue(), Path(f.name).suffix.lower())
+        read_plan(f.getvalue(), Path(f.name).suffix.lower(), page)
         if f
         else read_plan(Path("data/demo/demo_48.json").read_bytes(), ".json")
     )
@@ -100,6 +109,63 @@ def start():
         for i in errors:
             st.error(i.message)
         return
+    with st.expander("Данные для проверки норм"):
+        st.caption(
+            "Профиль обычной квартиры без мансарды. Ноль означает, что измерение неизвестно."
+        )
+        p.ceiling_mm = (
+            int(st.number_input("Высота потолка, мм", 0, 10000, p.ceiling_mm or 0, 50))
+            or None
+        )
+        p.passage_mm = st.slider(
+            "Проектная ширина прохода, мм", 700, 1800, p.passage_mm, 50
+        )
+        for r in p.rooms:
+            if r.type not in (
+                RoomType.kitchen,
+                RoomType.kitchen_living,
+                RoomType.living,
+                RoomType.bedroom,
+            ):
+                continue
+            st.markdown(f"**{r.display_name} · {r.id}**")
+            if r.type == RoomType.bedroom:
+                r.sleepers = st.radio(
+                    "Спальных мест",
+                    [None, 1, 2],
+                    index=r.sleepers or 0,
+                    format_func=lambda x: str(x or "По кровати"),
+                    key=f"sleep{r.id}",
+                    horizontal=True,
+                )
+            if r.type != RoomType.kitchen_living:
+                r.light_area_m2 = (
+                    st.number_input(
+                        "Площадь световых проёмов, м²",
+                        0.0,
+                        100.0,
+                        float(r.light_area_m2 or 0),
+                        0.1,
+                        key=f"light{r.id}",
+                    )
+                    or None
+                )
+            if r.type in (RoomType.kitchen, RoomType.kitchen_living):
+                opts = [None, 2, 3, 4]
+                r.burners = st.radio(
+                    "Горелок газовой плиты",
+                    opts,
+                    index=opts.index(r.burners),
+                    format_func=lambda x: str(x or "Нет данных"),
+                    horizontal=True,
+                    key=f"gas{r.id}",
+                )
+                if r.burners:
+                    r.air_inlet = st.checkbox(
+                        "Есть устройство проветривания",
+                        value=bool(r.air_inlet),
+                        key=f"air{r.id}",
+                    )
     use = st.toggle("Текстовый бриф через LLM")
     if use:
         st.caption("Текст и описание помещений будут переданы провайдеру из .env.")
@@ -146,17 +212,53 @@ def controls(s):
     orch = Orchestrator(None, store)
     mode = st.radio(
         "Ввод",
-        ["По предмету", "Текст · LLM"],
+        ["По предмету", "Текст · локально", "Текст · LLM"],
         horizontal=True,
         label_visibility="collapsed",
     )
     if mode.startswith("Текст"):
-        st.caption("План, список мебели и текст передаются провайдеру из .env.")
-        text = st.text_area(
-            "Комментарий", placeholder="Стол в спальне убери, кровать оставь на месте"
-        )
-        if st.button("Отправить", disabled=not text.strip()):
-            commit(Orchestrator(make_client(), store).comment(s, text))
+        llm = mode.endswith("LLM")
+        if llm:
+            st.caption(
+                "Текст и описание помещений передаются провайдеру из .env. Типовые команды дополнительно проверяются локально."
+            )
+        else:
+            st.caption(
+                "Без сети. Например, «Убери стол из спальни, кровать оставь на месте». Одно действие на предмет."
+            )
+        text = st.text_area("Комментарий", placeholder="Переставь шкаф в спальне")
+        signature = (s.project_id, s.version, mode, text)
+        if ss.get("preview_key") != signature:
+            ss.pop("preview", None)
+        if st.button("Проверить правку", disabled=not text.strip()):
+            ss.pop("preview", None)
+            if llm:
+                turn = Orchestrator(make_client()).comment(s, text)
+            else:
+                turn = Orchestrator(None).apply(s, parse_local(s, text), text)
+            if not turn.changed:
+                st.info(turn.reply)
+                for message in turn.warnings:
+                    st.caption(message)
+            else:
+                ss.preview_key = signature
+                ss.preview = turn
+        if ss.get("preview"):
+            t = ss.preview
+            st.caption("Предпросмотр. Проект ещё не изменён.")
+            st.image(render_plan(s.plan, t.state.layout))
+            for msg in t.warnings:
+                st.text(msg)
+            for c in t.state.constraints:
+                if c.comment_id == t.state.comments[-1].id:
+                    st.text(f"{c.rule.value} · {c.subject} · {c.room or 'весь проект'}")
+            if st.button("Сохранить правку", type="primary"):
+                store.save(t.state)
+                ss.pop("preview", None)
+                commit(t)
+            if st.button("Отменить правку"):
+                ss.pop("preview", None)
+                st.rerun()
         return
     rooms = {r.id: r for r in s.plan.rooms}
     rid = st.selectbox(
@@ -268,6 +370,33 @@ a.metric("Площадь без балкона", f"{total_area_m2(p):.1f} м²")
 b.metric("Предметов", len(s.layout.items))
 c.metric("Ошибок", sum(i.level == "error" for i in issues))
 d.metric("Замечаний", sum(i.level == "warning" for i in issues))
+blocking = [
+    i
+    for i in issues
+    if i.level == "error"
+    or i.code
+    in {
+        "no_passage",
+        "not_placed",
+        "gas_location",
+        "gas_volume",
+        "area_min",
+        "light_ratio",
+        "low_ceiling",
+        "narrow_corridor",
+        "gas_open",
+        "area_mismatch",
+        "room_into_walls",
+    }
+]
+if blocking:
+    st.error(
+        "Черновик · есть конфликты или непроверенные размеры. Откройте «Проверки» перед использованием."
+    )
+else:
+    st.caption(
+        "Учебный эскиз · полная проверка здания и инженерных систем не проводилась."
+    )
 for issue in issues:
     if issue.level == "error" or issue.code in ("no_passage", "not_placed"):
         (st.error if issue.level == "error" else st.warning)(issue.message)
@@ -294,13 +423,25 @@ with left:
             figure(s, st.checkbox("Показать стены в разрезе", True)), width="stretch"
         )
         st.caption(
-            "Вращайте мышью. Высоты условные. В GLB стены имеют полную высоту 2,7 м."
+            f"Вращайте мышью. Высоты мебели условные. В GLB стены {(p.ceiling_mm or 2700) / 1000:g} м."
         )
     elif mode == "Проверки":
         st.caption(
-            "Предварительная проверка. Нужна экспертная оценка. Проходы по настройкам проекта 700 мм, в санузлах 600 мм."
+            f"Предварительная проверка. Проходы по настройкам проекта {p.passage_mm} мм, в санузлах 600 мм."
         )
-        for i in sorted(issues, key=lambda x: x.level):
+        report = {
+            "project": s.project_id,
+            "version": s.version,
+            "draft": bool(blocking),
+            "issues": [i.model_dump() for i in issues],
+        }
+        st.download_button(
+            "Отчёт проверок JSON",
+            json.dumps(report, ensure_ascii=False, indent=2),
+            f"{s.project_id}_v{s.version}_checks.json",
+            "application/json",
+        )
+        for i in sorted(issues, key=lambda x: (x not in blocking, x.level)):
             (st.error if i.level == "error" else st.warning)(i.message)
     else:
         v = st.selectbox("Посмотреть версию", store.versions(s.project_id)[::-1])
@@ -328,7 +469,7 @@ with left:
             ss.notice = new.note
             st.rerun()
     a, b, c = st.columns(3)
-    stem = f"{s.project_id}_v{s.version}"
+    stem = f"{s.project_id}_v{s.version}" + ("_draft" if blocking else "")
     a.download_button("План SVG", svg, stem + ".svg", "image/svg+xml")
     b.download_button(
         "Проект JSON", s.model_dump_json(indent=2), stem + ".json", "application/json"

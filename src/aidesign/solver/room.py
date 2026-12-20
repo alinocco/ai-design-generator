@@ -28,7 +28,13 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from ..catalog import CATALOG, Request, Spec
-from ..geometry.core import door_swing, item_polygon, opening_polygon, room_polygon, walls_geometry
+from ..geometry.core import (
+    door_swing,
+    item_polygon,
+    opening_polygon,
+    room_polygon,
+    walls_geometry,
+)
 from ..schemas import Constraint, FixtureKind, Item, OpeningKind, Plan, Rule
 
 REQUIRED_WEIGHT = 10_000
@@ -92,8 +98,14 @@ def _blocked_geometry(plan: Plan, room_id: str, room: Polygon):
         nx, ny = -(by - ay) / L, (bx - ax) / L
         for s in (1, -1):
             depth = APPROACH_DEPTH + 150
-            quad = Polygon([(ax, ay), (bx, by), (bx + nx * s * depth, by + ny * s * depth),
-                            (ax + nx * s * depth, ay + ny * s * depth)])
+            quad = Polygon(
+                [
+                    (ax, ay),
+                    (bx, by),
+                    (bx + nx * s * depth, by + ny * s * depth),
+                    (ax + nx * s * depth, ay + ny * s * depth),
+                ]
+            )
             approach.append(quad.intersection(room))
     for f in plan.fixtures:
         # угаданный стояк (inferred) — лишь ориентир для радиуса сантехники, место не занимает
@@ -111,8 +123,13 @@ def _blocked_rects(allowed: Polygon, x0: int, y0: int, nx: int, ny: int, g: int)
     X, Y = np.meshgrid(xs, ys)
     inset = 2
     ok = np.ones_like(X, dtype=bool)
-    for dx, dy in ((inset, inset), (g - inset, inset), (inset, g - inset), (g - inset, g - inset),
-                   (g / 2, g / 2)):
+    for dx, dy in (
+        (inset, inset),
+        (g - inset, inset),
+        (inset, g - inset),
+        (g - inset, g - inset),
+        (g / 2, g / 2),
+    ):
         ok &= shapely.contains_xy(allowed, X + dx, Y + dy)
     rects = []
     # горизонтальные пробеги запрещённых клеток, затем склейка по вертикали
@@ -145,7 +162,12 @@ def _blocked_rects(allowed: Polygon, x0: int, y0: int, nx: int, ny: int, g: int)
 
 def _wall_edges(room: Polygon, min_len: float = 300.0):
     """Почти осевые отрезки границы (допуск 2%) и сторона, где внутренность комнаты."""
-    out = {0: [], 90: [], 180: [], 270: []}  # поворот предмета, спинка которого ляжет на отрезок
+    out = {
+        0: [],
+        90: [],
+        180: [],
+        270: [],
+    }  # поворот предмета, спинка которого ляжет на отрезок
     coords = list(room.exterior.coords)
     for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
         dx, dy = abs(x2 - x1), abs(y2 - y1)
@@ -162,7 +184,9 @@ def _wall_edges(room: Polygon, min_len: float = 300.0):
             ya, yb = sorted((y1, y2))
             my = (ya + yb) / 2
             if room.contains(Point(x - 30, my)):
-                out[90].append(("v", min(x1, x2), ya, yb))  # внутри левее → спинка справа
+                out[90].append(
+                    ("v", min(x1, x2), ya, yb)
+                )  # внутри левее → спинка справа
             elif room.contains(Point(x + 30, my)):
                 out[270].append(("v", max(x1, x2), ya, yb))
     return out
@@ -178,6 +202,7 @@ def solve_room(
     time_limit: float = 5.0,
     seed: int = 0,
     avoid: list[Item] | None = None,
+    compact: bool = False,
 ) -> RoomResult:
     """avoid — прежние положения предметов, которые пользователь просил переставить:
     предмет того же типа не может снова накрыть центр старого места."""
@@ -190,7 +215,9 @@ def solve_room(
         res.status = "skipped"
         res.unplaced = [r.key for r in requests if r.required]
         return res
-    if grid is None:  # в санузлах счёт идёт на сантиметры: шаг 50 мм съедает до 10 см ширины
+    if (
+        grid is None
+    ):  # в санузлах счёт идёт на сантиметры: шаг 50 мм съедает до 10 см ширины
         grid = 25 if room.area < 8e6 else 50
 
     # ограничения агентов → параметры модели
@@ -203,13 +230,23 @@ def solve_room(
         if c.rule == Rule.within_riser_radius:
             riser_r[c.subject] = int(c.params.get("mm", DEFAULT_RISER_RADIUS))
         elif c.rule == Rule.min_clearance:
-            clear_override[c.subject] = max(clear_override.get(c.subject, 0), int(c.params.get("mm", 0)))
+            clear_override[c.subject] = max(
+                clear_override.get(c.subject, 0), int(c.params.get("mm", 0))
+            )
         elif c.rule == Rule.against_wall and c.kind == "hard":
             hard_wall.add(c.subject)
         elif c.rule == Rule.near and c.target:
             near.append((c.subject, c.target, c.kind))
-        elif c.rule not in (Rule.exclude, Rule.not_in_swing, Rule.keep, Rule.in_room, Rule.require):
-            res.notes.append(f"ограничение {c.id} ({c.rule.value}) солвер пока не учитывает")
+        elif c.rule not in (
+            Rule.exclude,
+            Rule.not_in_swing,
+            Rule.keep,
+            Rule.in_room,
+            Rule.require,
+        ):
+            res.notes.append(
+                f"ограничение {c.id} ({c.rule.value}) солвер пока не учитывает"
+            )
 
     hard, appr = _blocked_geometry(plan, room_id, room)
     for it in fixed:
@@ -226,30 +263,46 @@ def solve_room(
     rects_hard = _blocked_rects(free_hard, gx0, gy0, nx, ny, grid)
     edges = _wall_edges(room)
 
-    windows = [o for o in plan.openings if o.kind == OpeningKind.window
-               and room.buffer(300).intersects(opening_polygon(plan, o))]
-    risers = [f for f in plan.fixtures
-              if f.kind in (FixtureKind.water_riser, FixtureKind.sewer_riser)
-              and room.buffer(300).contains(Point(f.at))]
+    windows = [
+        o
+        for o in plan.openings
+        if o.kind == OpeningKind.window
+        and room.buffer(300).intersects(opening_polygon(plan, o))
+    ]
+    risers = [
+        f
+        for f in plan.fixtures
+        if f.kind in (FixtureKind.water_riser, FixtureKind.sewer_riser)
+        and room.buffer(300).contains(Point(f.at))
+    ]
     fixtures_by_id = {f.id: f for f in plan.fixtures}
 
-    lower = [room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")]
+    lower = [
+        room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")
+    ]
     envelope = room.envelope
-    forbidden = _blocked_rects(envelope.buffer(grid).difference(unary_union(lower)),
-                               gx0, gy0, nx, ny, grid) if lower else []
+    forbidden = (
+        _blocked_rects(
+            envelope.buffer(grid).difference(unary_union(lower)), gx0, gy0, nx, ny, grid
+        )
+        if lower
+        else []
+    )
 
     m = cp_model.CpModel()
-    # Два уровня непересечения:
-    #  1) предмет + половина его зоны обслуживания не пересекаются друг с другом и со всем занятым —
-    #     так между двумя предметами, смотрящими друг на друга, остаётся сумма половин, а зоны
-    #     соседних предметов (унитаз и раковина) могут делить общий свободный пол;
-    #  2) полная зона обслуживания каждого предмета целиком в комнате и не на створке двери.
+    # Отдельные прямоугольники для корпусов и свободного места.
+    # Зоны подхода могут совпасть, но корпус не занимает подход к двери.
+    wet = plan.room(room_id).type in ("bathroom", "toilet")
+    service = []
+    bodies = []
     xs_iv, ys_iv = [], []
-    for (x, y, w, h) in rects:
+    for x, y, w, h in rects:
         xs_iv.append(m.NewFixedSizeIntervalVar(x, w, f"bx{x}_{y}"))
         ys_iv.append(m.NewFixedSizeIntervalVar(y, h, f"by{x}_{y}"))
-    hard_iv = [(m.NewFixedSizeIntervalVar(x, w, ""), m.NewFixedSizeIntervalVar(y, h, ""))
-               for (x, y, w, h) in rects_hard]
+    hard_iv = [
+        (m.NewFixedSizeIntervalVar(x, w, ""), m.NewFixedSizeIntervalVar(y, h, ""))
+        for (x, y, w, h) in rects_hard
+    ]
 
     options: list[_Option] = []
     objective = []
@@ -265,9 +318,13 @@ def solve_room(
             variants = []  # (размер с пристройками, ранг, пристройки, сам размер)
             for rank, size in enumerate(spec.sizes):
                 if attach:
-                    extra = sum(aw * (2 if side == "both" else 1) for _, aw, _, side in attach)
+                    extra = sum(
+                        aw * (2 if side == "both" else 1) for _, aw, _, side in attach
+                    )
                     variants.append(((size[0] + extra, size[1]), rank, attach, size))
-                variants.append((size, rank + (len(spec.sizes) if attach else 0), (), size))
+                variants.append(
+                    (size, rank + (len(spec.sizes) if attach else 0), (), size)
+                )
             for size, rank, att, own in variants:
                 for rot in (0, 90, 180, 270):
                     fw_mm, fh_mm = _footprint_mm(size, rot)
@@ -292,23 +349,57 @@ def solve_room(
 
                     full_m = margins(math.ceil(cf / grid), math.ceil(ca / grid))
                     half_m = margins(math.ceil(cf / 2 / grid), math.ceil(ca / 2 / grid))
-                    if (fw + full_m[0] + full_m[1] > nx) or (fh + full_m[2] + full_m[3] > ny):
+                    if (fw + full_m[0] + full_m[1] > nx) or (
+                        fh + full_m[2] + full_m[3] > ny
+                    ):
                         continue
                     tag = f"{req.key}_{alt}_{rank}_{rot}"
                     p = m.NewBoolVar(f"p_{tag}")
                     fx = m.NewIntVar(gx0 + full_m[0], gx1 - fw - full_m[1], f"x_{tag}")
                     fy = m.NewIntVar(gy0 + full_m[2], gy1 - fh - full_m[3], f"y_{tag}")
                     x, y = fx, fy
-                    opt = _Option(req, spec, own, rank, rot, p, x, y, (fw, fh), (0, 0), (fw, fh),
-                                  attach=att, alt_rank=alt_rank)
-                    l, r_, t, b = half_m
-                    xs_iv.append(m.NewOptionalFixedSizeIntervalVar(fx - l, fw + l + r_, p, ""))
-                    ys_iv.append(m.NewOptionalFixedSizeIntervalVar(fy - t, fh + t + b, p, ""))
-                    l, r_, t, b = full_m
-                    if hard_iv and (l or r_ or t or b):
-                        zx = m.NewOptionalFixedSizeIntervalVar(fx - l, fw + l + r_, p, "")
-                        zy = m.NewOptionalFixedSizeIntervalVar(fy - t, fh + t + b, p, "")
-                        m.AddNoOverlap2D([a for a, _ in hard_iv] + [zx], [c for _, c in hard_iv] + [zy])
+                    opt = _Option(
+                        req,
+                        spec,
+                        own,
+                        rank,
+                        rot,
+                        p,
+                        x,
+                        y,
+                        (fw, fh),
+                        (0, 0),
+                        (fw, fh),
+                        attach=att,
+                        alt_rank=alt_rank,
+                    )
+                    body = (
+                        m.NewOptionalFixedSizeIntervalVar(fx, fw, p, ""),
+                        m.NewOptionalFixedSizeIntervalVar(fy, fh, p, ""),
+                    )
+                    bodies.append((req.key, body))
+
+                    def expanded(margins, fx=fx, fy=fy, fw=fw, fh=fh, p=p):
+                        left, right, top, bottom = margins
+                        return (
+                            m.NewOptionalFixedSizeIntervalVar(
+                                fx - left, fw + left + right, p, ""
+                            ),
+                            m.NewOptionalFixedSizeIntervalVar(
+                                fy - top, fh + top + bottom, p, ""
+                            ),
+                        )
+
+                    zone = expanded(full_m)
+                    if hard_iv and any(full_m):
+                        m.AddNoOverlap2D(
+                            [a for a, _ in hard_iv] + [zone[0]],
+                            [c for _, c in hard_iv] + [zone[1]],
+                        )
+                    actual = body if wet else expanded(half_m)
+                    xs_iv.append(actual[0])
+                    ys_iv.append(actual[1])
+                    service.append((req.key, zone, alt in clear_override))
 
                     if wall:
                         bs = []
@@ -321,7 +412,9 @@ def solve_room(
                                 if rot == 0:
                                     m.Add(fy == math.ceil(c / grid)).OnlyEnforceIf(bvar)
                                 else:
-                                    m.Add(fy + fh == math.floor(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(
+                                        fy + fh == math.floor(c / grid)
+                                    ).OnlyEnforceIf(bvar)
                                 m.Add(fx >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fx <= hi).OnlyEnforceIf(bvar)
                             else:
@@ -332,7 +425,9 @@ def solve_room(
                                 if rot == 270:
                                     m.Add(fx == math.ceil(c / grid)).OnlyEnforceIf(bvar)
                                 else:
-                                    m.Add(fx + fw == math.floor(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(
+                                        fx + fw == math.floor(c / grid)
+                                    ).OnlyEnforceIf(bvar)
                                 m.Add(fy >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fy <= hi).OnlyEnforceIf(bvar)
                             bs.append(bvar)
@@ -344,7 +439,10 @@ def solve_room(
                     for old in avoid or []:
                         if old.type != alt:
                             continue
-                        ox, oy = old.x / grid, old.y / grid  # центр старого места, в клетках
+                        ox, oy = (
+                            old.x / grid,
+                            old.y / grid,
+                        )  # центр старого места, в клетках
                         outs = [m.NewBoolVar("") for _ in range(4)]
                         m.Add(fx > math.floor(ox)).OnlyEnforceIf(outs[0])
                         m.Add(fx + fw < math.ceil(ox)).OnlyEnforceIf(outs[1])
@@ -362,14 +460,25 @@ def solve_room(
                             pick = m.NewBoolVar("")
                             choices.append(pick)
                             for center, coord in zip((cx2, cy2), riser.at):
-                                m.Add(center * grid <= math.floor(2 * coord + radius)).OnlyEnforceIf(pick)
-                                m.Add(center * grid >= math.ceil(2 * coord - radius)).OnlyEnforceIf(pick)
+                                m.Add(
+                                    center * grid <= math.floor(2 * coord + radius)
+                                ).OnlyEnforceIf(pick)
+                                m.Add(
+                                    center * grid >= math.ceil(2 * coord - radius)
+                                ).OnlyEnforceIf(pick)
                         m.Add(sum(choices) == p)
                     if spec.plumbing:
                         for xx, yy, ww, hh in forbidden:
                             sides = [m.NewBoolVar("") for _ in range(4)]
-                            for side, cond in zip(sides, (fx + fw <= xx, fx >= xx + ww,
-                                                         fy + fh <= yy, fy >= yy + hh)):
+                            for side, cond in zip(
+                                sides,
+                                (
+                                    fx + fw <= xx,
+                                    fx >= xx + ww,
+                                    fy + fh <= yy,
+                                    fy >= yy + hh,
+                                ),
+                            ):
                                 m.Add(cond).OnlyEnforceIf(side)
                             m.AddBoolOr(sides).OnlyEnforceIf(p)
 
@@ -382,7 +491,10 @@ def solve_room(
                     for tgt, kind, wgt in targets:
                         pts = []
                         if tgt == "window":
-                            pts = [((o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2) for o in windows]
+                            pts = [
+                                ((o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2)
+                                for o in windows
+                            ]
                         elif tgt in fixtures_by_id:
                             pts = [fixtures_by_id[tgt].at]
                         if not pts:
@@ -410,8 +522,20 @@ def solve_room(
                     value = REQUIRED_WEIGHT if req.required else req.weight
                     objective.append(value * p)
                     # предпочтения: первая альтернатива, комплект с пристройками, крупный размер
-                    objective.append((200 * (len(alts) - 1 - alt_rank) + 80 * bool(att)
-                                      + 5 * (2 * len(spec.sizes) - rank)) * p)
+                    if compact:
+                        # Меньшие габариты оставляют пространство для маршрута.
+                        objective.append(-math.ceil(size[0] * size[1] / 10000) * p)
+                        options.append(opt)
+                        by_req.setdefault(req.key, []).append(opt)
+                        continue
+                    objective.append(
+                        (
+                            200 * (len(alts) - 1 - alt_rank)
+                            + 80 * bool(att)
+                            + 5 * (2 * len(spec.sizes) - rank)
+                        )
+                        * p
+                    )
                     options.append(opt)
                     by_req.setdefault(req.key, []).append(opt)
 
@@ -419,11 +543,18 @@ def solve_room(
         m.Add(sum(o.p for o in opts) <= 1)
     if options:
         m.AddNoOverlap2D(xs_iv, ys_iv)
+        for key in by_req:
+            if not wet and not any(k == key and strict for k, _, strict in service):
+                continue
+            # Полный отступ этого запроса против физических габаритов остальных.
+            check = [zone for k, zone, _ in service if k == key]
+            check.extend(body for k, body in bodies if k != key)
+            m.AddNoOverlap2D([x for x, _ in check], [y for _, y in check])
     m.Maximize(sum(objective))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit
-    solver.parameters.num_search_workers = 8
+    solver.parameters.num_search_workers = 4
     solver.parameters.random_seed = seed
     status = solver.Solve(m)
     res.status = solver.StatusName(status)
@@ -457,8 +588,9 @@ def solve_room(
     return res
 
 
-
-def _split(room_id: str, o: _Option, cx: float, cy: float, full: tuple[int, int]) -> list[Item]:
+def _split(
+    room_id: str, o: _Option, cx: float, cy: float, full: tuple[int, int]
+) -> list[Item]:
     """Комплект → основной предмет и пристройки, спинками к одной стене."""
     # локальные оси: u — вдоль стены (вправо при rotation=0), v — от стены
     ux, uy = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}[o.rot]
@@ -468,9 +600,16 @@ def _split(room_id: str, o: _Option, cx: float, cy: float, full: tuple[int, int]
 
     def place(u_center, w, d, typ, key):
         v_center = back + d / 2
-        return Item(id=f"{room_id}_{key}", type=typ, room=room_id,
-                    x=round(cx + ux * u_center + vx * v_center, 1),
-                    y=round(cy + uy * u_center + vy * v_center, 1), w=w, d=d, rotation=o.rot)
+        return Item(
+            id=f"{room_id}_{key}",
+            type=typ,
+            room=room_id,
+            x=round(cx + ux * u_center + vx * v_center, 1),
+            y=round(cy + uy * u_center + vy * v_center, 1),
+            w=w,
+            d=d,
+            rotation=o.rot,
+        )
 
     left_w = sum(aw for _, aw, _, side in o.attach if side in ("left", "both"))
     main_u = -W / 2 + left_w + o.size[0] / 2
@@ -481,6 +620,8 @@ def _split(room_id: str, o: _Option, cx: float, cy: float, full: tuple[int, int]
             items.append(place(u_left + aw / 2, aw, ad, typ, f"{o.req.key}_{typ}_l{n}"))
             u_left += aw
         if side in ("right", "both"):
-            items.append(place(u_right + aw / 2, aw, ad, typ, f"{o.req.key}_{typ}_r{n}"))
+            items.append(
+                place(u_right + aw / 2, aw, ad, typ, f"{o.req.key}_{typ}_r{n}")
+            )
             u_right += aw
     return items

@@ -16,7 +16,7 @@ if errorlevel 1 (
 )
 if errorlevel 1 goto fail
 :install
-".venv\Scripts\python.exe" -c "import streamlit, aidesign, cv2, plotly, trimesh, mapbox_earcut, rapidocr_onnxruntime" >nul 2>&1
+".venv\Scripts\python.exe" -c "import streamlit, pypdfium2, aidesign, cv2, plotly, trimesh, mapbox_earcut, rapidocr_onnxruntime" >nul 2>&1
 if not errorlevel 1 goto launch
 ".venv\Scripts\python.exe" -m pip install -e ".[studio,recognition,dev]"
 if errorlevel 1 goto fail

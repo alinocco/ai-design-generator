@@ -108,6 +108,25 @@ class Orchestrator:
         n0 = len(self.log)
         cid = f"cm{len(state.comments) + 1}"
         ed = parse_edit(self.llm, state, text, comment_id=cid, target=target)
+        if (
+            ed.intent == "question"
+            and not target
+            and "?" not in text
+            and any(w in text.lower().split() for w in ("оставь", "закрепи"))
+        ):
+            from .local_text import parse_local
+
+            try:
+                local = parse_local(state, text)
+            except ValueError:
+                local = None
+            if (
+                local
+                and not local.move
+                and local.constraints
+                and all(c.rule == Rule.keep for c in local.constraints)
+            ):
+                ed = local
         return self.apply(state, ed, text, target, n0)
 
     def apply(

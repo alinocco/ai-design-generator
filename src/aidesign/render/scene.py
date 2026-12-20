@@ -15,6 +15,7 @@ DARK = "#344954"
 
 def meshes(state, cut=True):
     parts = []
+    height = state.plan.ceiling_mm or 2700
 
     def add(name, shape, z, height, color):
         for poly in getattr(shape, "geoms", [shape]):
@@ -29,7 +30,9 @@ def meshes(state, cut=True):
     for r in state.plan.rooms:
         tile = r.type in ("bathroom", "toilet", "hall", "balcony")
         add(r.id, room_polygon(r), -95, 95, "#C5D5DA" if tile else "#E7D6BD")
-    add("walls", walls_geometry(state.plan), -95, 745 if cut else 2795, "#A7B2B4")
+    add(
+        "walls", walls_geometry(state.plan), -95, 745 if cut else height + 95, "#A7B2B4"
+    )
     for op in state.plan.openings:
         if op.kind == "window":
             add(
@@ -39,8 +42,8 @@ def meshes(state, cut=True):
                 330 if cut else 850,
                 "#ACD6DF",
             )
-        if not cut:
-            add(op.id, opening_polygon(state.plan, op), 2150, 550, "#A7B2B4")
+        if not cut and height > 2150:
+            add(op.id, opening_polygon(state.plan, op), 2150, height - 2150, "#A7B2B4")
 
     for item in state.layout.items:
         t = item.type
