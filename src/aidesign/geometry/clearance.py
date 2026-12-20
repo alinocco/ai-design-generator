@@ -97,3 +97,32 @@ def _components_touching(core: BaseGeometry, points: list[SPoint], tol: float) -
     parts = list(getattr(core, "geoms", [core])) if not core.is_empty else []
     hit = [p for p in parts if any(p.distance(pt) <= tol for pt in points)]
     return unary_union(hit) if hit else Polygon()
+
+
+def open_access(plan: Plan, layout: Layout, rid: str) -> bool:
+    """Confirm a continuous route across an open boundary from a neighbouring door."""
+    from .core import walls_geometry
+    from .validate import rooms_graph
+
+    target = room_polygon(plan.room(rid))
+    width = plan.passage_mm
+    goals = {i.id: item_polygon(i) for i in layout.items if i.room == rid}
+    for other in sorted(rooms_graph(plan)[rid]):
+        doors = room_doors(plan, other)
+        if not doors:
+            continue
+        source = room_polygon(plan.room(other))
+        obstacles = [walls_geometry(plan), *goals.values()]
+        obstacles.extend(item_polygon(i) for i in layout.items if i.room == other)
+        # Close rounding gaps up to 10 mm before subtracting actual walls.
+        space = source.union(target).buffer(5, join_style=2).buffer(-5, join_style=2)
+        core = space.difference(unary_union(obstacles)).buffer(-width / 2)
+        starts = [_door_entry_point(plan, source, o) for o in doors]
+        reachable = _components_touching(core, starts, width)
+        if reachable.is_empty or not reachable.intersects(target):
+            continue
+        zone = reachable.intersection(target).buffer(width / 2 + 150)
+        if all(any(zone.intersects(poly.buffer(50)) for k, poly in goals.items()
+                   if key == k or key.startswith(k + "_")) for key in goals):
+            return True
+    return False

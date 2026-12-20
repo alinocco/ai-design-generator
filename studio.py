@@ -9,13 +9,12 @@ import streamlit as st
 from shapely.geometry import Polygon
 
 from aidesign.agents import LLMError, Orchestrator, make_client
+from aidesign.agents.audit import TIPS, category, inspect_state, report_for
 from aidesign.agents.controls import command
 from aidesign.agents.local_text import parse_local
-from aidesign.agents.norms import review
 from aidesign.catalog import CATALOG, HOME_ROOMS
-from aidesign.geometry.clearance import check_layout
 from aidesign.geometry.core import room_area_m2, total_area_m2
-from aidesign.geometry.validate import Issue, validate_plan
+from aidesign.geometry.validate import validate_plan
 from aidesign.render.scene import figure, glb
 from aidesign.render.svg import render_plan
 from aidesign.schemas import Brief, Occupants, Plan, ProjectState, RoomType, Rule, Stage
@@ -117,6 +116,17 @@ def start():
             int(st.number_input("Высота потолка, мм", 0, 10000, p.ceiling_mm or 0, 50))
             or None
         )
+        climates = {
+            "unknown": "Неизвестен",
+            "cold": "IА, IБ, IГ, IД или IVА",
+            "standard": "Другой подрайон",
+        }
+        p.climate = st.radio(
+            "Климатический подрайон",
+            list(climates),
+            index=list(climates).index(p.climate),
+            format_func=climates.get,
+        )
         p.passage_mm = st.slider(
             "Проектная ширина прохода, мм", 700, 1800, p.passage_mm, 50
         )
@@ -151,15 +161,21 @@ def start():
                     or None
                 )
             if r.type in (RoomType.kitchen, RoomType.kitchen_living):
-                opts = [None, 2, 3, 4]
-                r.burners = st.radio(
-                    "Горелок газовой плиты",
+                opts = [None, "electric", 2, 3, 4]
+                stove = st.radio(
+                    "Тип плиты",
                     opts,
-                    index=opts.index(r.burners),
-                    format_func=lambda x: str(x or "Нет данных"),
+                    index=opts.index("electric" if r.electric_stove else r.burners),
+                    format_func=lambda x: (
+                        "Электрическая"
+                        if x == "electric"
+                        else (f"Газ · {x} гор." if x else "Нет данных")
+                    ),
                     horizontal=True,
                     key=f"gas{r.id}",
                 )
+                r.electric_stove = stove == "electric"
+                r.burners = stove if isinstance(stove, int) else None
                 if r.burners:
                     r.air_inlet = st.checkbox(
                         "Есть устройство проветривания",
@@ -351,44 +367,16 @@ if not ss.get("pid"):
 
 s = store.load(ss.pid)
 p = s.plan
-issues = (
-    validate_plan(p) + check_layout(p, s.layout) + review(p, s.layout, s.constraints)
-)
-for rid, keys in s.layout.unplaced.items():
-    issues.append(
-        Issue(
-            level="warning",
-            code="not_placed",
-            object_id=rid,
-            message=f"{rid} — не поместились обязательные предметы: {', '.join(keys)}.",
-        )
-    )
+issues = inspect_state(s)
+report = report_for(s, issues)
 st.caption(f"КОНТУР     /     {ss.pid}     /     ВЕРСИЯ {s.version}")
 st.title("Планировка квартиры")
 a, b, c, d = st.columns(4)
 a.metric("Площадь без балкона", f"{total_area_m2(p):.1f} м²")
 b.metric("Предметов", len(s.layout.items))
-c.metric("Ошибок", sum(i.level == "error" for i in issues))
-d.metric("Замечаний", sum(i.level == "warning" for i in issues))
-blocking = [
-    i
-    for i in issues
-    if i.level == "error"
-    or i.code
-    in {
-        "no_passage",
-        "not_placed",
-        "gas_location",
-        "gas_volume",
-        "area_min",
-        "light_ratio",
-        "low_ceiling",
-        "narrow_corridor",
-        "gas_open",
-        "area_mismatch",
-        "room_into_walls",
-    }
-]
+c.metric("Конфликтов", report["counts"]["Конфликт"])
+d.metric("Нет данных", report["counts"]["Нет данных"])
+blocking = [i for i in issues if category(i) == "Конфликт"]
 if blocking:
     st.error(
         "Черновик · есть конфликты или непроверенные размеры. Откройте «Проверки» перед использованием."
@@ -429,20 +417,24 @@ with left:
         st.caption(
             f"Предварительная проверка. Проходы по настройкам проекта {p.passage_mm} мм, в санузлах 600 мм."
         )
-        report = {
-            "project": s.project_id,
-            "version": s.version,
-            "draft": bool(blocking),
-            "issues": [i.model_dump() for i in issues],
-        }
+        st.dataframe(report["rooms"], hide_index=True, width="stretch")
+        st.caption(
+            "«Доступны» означает, что геометрический алгоритм нашёл подходы от одной из дверей. Это не заключение о соблюдении всех строительных норм."
+        )
         st.download_button(
             "Отчёт проверок JSON",
             json.dumps(report, ensure_ascii=False, indent=2),
             f"{s.project_id}_v{s.version}_checks.json",
             "application/json",
         )
-        for i in sorted(issues, key=lambda x: (x not in blocking, x.level)):
-            (st.error if i.level == "error" else st.warning)(i.message)
+        for label, count in report["counts"].items():
+            if count:
+                with st.expander(f"{label} · {count}", expanded=label == "Конфликт"):
+                    for i in issues:
+                        if category(i) == label:
+                            st.text(i.message)
+                            if i.code in TIPS:
+                                st.caption(TIPS[i.code])
     else:
         v = st.selectbox("Посмотреть версию", store.versions(s.project_id)[::-1])
         old = store.load(ss.pid, v)

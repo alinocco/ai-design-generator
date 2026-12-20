@@ -139,3 +139,7 @@ def program_for(room_type: RoomType, area_m2: float, remote_work: bool = False,
     if room_type == RoomType.hall:
         return [R(("hall_wardrobe",), required=False, weight=150)]
     return []
+
+
+# Только при повторном поиске. Габариты условные, нужна проверка по модели прибора.
+COMPACT_SIZES = {"sink": ((350, 250),)}

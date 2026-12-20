@@ -102,6 +102,7 @@ ROOM_NAMES_RU: dict[RoomType, str] = {
 class Room(BaseModel):
     sleepers: Literal[1,2] | None = None
     light_area_m2: float | None = Field(None,gt=0)
+    electric_stove: bool = False
     burners: Literal[2,3,4] | None = None
     air_inlet: bool | None = None
     id: str
@@ -141,6 +142,7 @@ class PlanSource(BaseModel):
 
 
 class Plan(BaseModel):
+    climate: Literal["unknown","cold","standard"] = "unknown"
     ceiling_mm: int | None = Field(None,gt=0)
     passage_mm: int = Field(700,ge=700,le=1800)
     units: Literal["mm"] = "mm"

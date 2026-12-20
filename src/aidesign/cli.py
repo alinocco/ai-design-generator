@@ -44,7 +44,10 @@ def cmd_validate(args) -> int:
     from .schemas import Layout
     plan, state = _load(args.path)
     issues = validate_plan(plan)
-    if not any(i.code=="room_invalid" for i in issues):
+    if state:
+        from .agents.audit import inspect_state
+        issues=inspect_state(state)
+    elif not any(i.code=="room_invalid" for i in issues):
         layout=state.layout if state and state.layout else Layout()
         issues.extend(review(plan,layout,state.constraints if state else []))
         issues.extend(check_layout(plan,layout))

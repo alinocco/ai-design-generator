@@ -385,6 +385,66 @@ def generate_layout(
                 rr.notes.append(f"Критик подобрал вариант с шагом {g} мм")
                 if not any(best[:3]):
                     break
+    if critic_rounds:
+        from .access import repair
+
+        for rr in results:
+            rid = rr.room_id
+            if plan.room(rid).type not in WET_ROOMS:
+                continue
+            reqs, _, fixed = jobs[rid]
+            if not rr.unplaced and not check_layout(
+                plan, Layout(items=fixed + rr.items)
+            ):
+                continue
+            cons = _room_constraints(constraints, rid)
+            # Сначала пробуем сохранить все предметы и исходный каталог.
+            # Если не помещается обязательный прибор, допускаем отказ от
+            # необязательного, не запрошенного пользователем, как у Критика выше.
+            groups = [reqs]
+            if rr.unplaced:
+                groups.append(
+                    [
+                        q
+                        for q in reqs
+                        if q.required
+                        or any(
+                            c.rule == Rule.require and c.subject in q.alternatives
+                            for c in cons
+                        )
+                    ]
+                )
+            for group in groups:
+                for compact in (False, True):
+                    trial = repair(
+                        plan,
+                        rid,
+                        group,
+                        rr,
+                        fixed,
+                        cons,
+                        avoid_by_room.get(rid),
+                        compact,
+                    )
+                    if trial:
+                        break
+                if trial:
+                    removed = {i.id for i in rr.items} - {i.id for i in trial}
+                    if removed:
+                        rr.notes.append(
+                            "Ради обязательного комплекта убраны "
+                            + ", ".join(sorted(removed))
+                        )
+                    rr.notes.append(
+                        "Проверен маршрут от двери после перебора положений у стен"
+                    )
+                    rr.items = trial
+                    rr.status = "FEASIBLE"
+                    rr.unplaced = []
+                    layout.items = (
+                        [i for i in layout.items if i.room != rid] + fixed + trial
+                    )
+                    break
     issues = check_layout(plan, layout)
     for rr in results:
         for key in rr.unplaced:

@@ -252,7 +252,8 @@ def solve_room(
     for it in fixed:
         hard = hard.union(item_polygon(it))
     free_hard = room.difference(hard)
-    free_all = free_hard.difference(appr)
+    # Offset the raster inset so an edge cannot intrude into the door approach.
+    free_all = free_hard.difference(appr.buffer(1.999999, join_style=2))
     minx, miny, maxx, maxy = room.bounds
     gx0, gy0 = math.floor(minx / grid), math.floor(miny / grid)
     gx1, gy1 = math.ceil(maxx / grid), math.ceil(maxy / grid)

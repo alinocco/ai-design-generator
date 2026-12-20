@@ -12,6 +12,22 @@ GAS = "СП 402.1325800.2018"
 
 def screen(plan, layout):
     issues = []
+    if not plan.ceiling_mm:
+        issues.append(
+            Issue(
+                code="height_unknown",
+                level="warning",
+                message=f"Высота помещений не задана. {SP}, п. 5.12.",
+            )
+        )
+    elif plan.climate == "unknown" and 2500 <= plan.ceiling_mm < 2700:
+        issues.append(
+            Issue(
+                code="climate_unknown",
+                level="warning",
+                message=f"Уточните климатический подрайон для порога 2500 или 2700 мм. {SP}, п. 5.12.",
+            )
+        )
     count = sum(
         r.type in (RT.bedroom, RT.living, RT.kitchen_living) for r in plan.rooms
     )
@@ -30,6 +46,11 @@ def screen(plan, layout):
             )
 
         if r.type in (RT.corridor, RT.hall):
+            if plan.ceiling_mm and plan.ceiling_mm < 2100:
+                warn(
+                    "low_ceiling",
+                    f"Высота {plan.ceiling_mm} мм ниже 2100 мм. {SP}, п. 5.12.",
+                )
             bounds = poly.minimum_rotated_rectangle
             if (
                 bounds.geom_type == "Polygon"
@@ -53,6 +74,25 @@ def screen(plan, layout):
                 )
         if r.type not in (RT.living, RT.bedroom, RT.kitchen, RT.kitchen_living):
             continue
+        if r.type == RT.bedroom:
+            if not r.sleepers:
+                warn(
+                    "sleepers_unknown",
+                    "Проверьте число спальных мест. Оценка площади сделана по типу кровати.",
+                )
+            elif (
+                layout.items
+                and sum(
+                    {"bed_single": 1, "bed_double": 2}.get(i.type, 0)
+                    for i in layout.items
+                    if i.room == r.id
+                )
+                < r.sleepers
+            ):
+                warn(
+                    "insufficient_beds",
+                    f"Недостаточно мест для сна. Задано {r.sleepers}.",
+                )
         beds = r.sleepers or (
             2
             if any(i.type == "bed_double" and i.room == r.id for i in layout.items)
@@ -97,14 +137,20 @@ def screen(plan, layout):
                     "light_ratio",
                     f"Световые проёмы {r.light_area_m2:g} м² вне диапазона {area / 8:.2f}–{area / 5.5:.2f} м². Требуется светотехническая проверка. {SP}, п. 7.13.",
                 )
-        if plan.ceiling_mm and plan.ceiling_mm < 2500:
+        limit_h = 2700 if plan.climate == "cold" else 2500
+        if plan.ceiling_mm and plan.ceiling_mm < limit_h:
             warn(
                 "low_ceiling",
-                f"Высота {plan.ceiling_mm} мм ниже 2500 мм. Сверьте климатический подрайон. {SP}, п. 5.12.",
+                f"Высота {plan.ceiling_mm} мм ниже {limit_h} мм. Сверьте климатический подрайон. {SP}, п. 5.12.",
             )
         gas_mark = any(
             f.kind == "gas" and poly.distance(Point(f.at)) <= 300 for f in plan.fixtures
         )
+        if r.electric_stove and (gas_mark or r.burners):
+            warn(
+                "stove_conflict",
+                "Указана электрическая плита, но также есть сведения о газе. Сверьте исходные данные.",
+            )
         if not gas_mark and not r.burners:
             continue
         if r.type != RT.kitchen:

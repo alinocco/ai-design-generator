@@ -216,18 +216,20 @@ class Orchestrator:
         res = self._relayout(new, ed.rooms, ed.move, cid, warnings)
         after = {i.id: i for i in res.layout.items}
         problems = [i.message for i in res.issues if i.level == "error"]
-        from ..geometry.clearance import check_layout
+        from .audit import inspect_state, category
 
-        old_pass = {
-            i.object_id
-            for i in check_layout(state.plan, state.layout)
-            if i.code == "no_passage"
+        previous_conflicts = {
+            (i.code, i.object_id)
+            for i in inspect_state(state)
+            if category(i) == "Конфликт"
         }
-        problems += [
+        problems.extend(
             i.message
             for i in res.issues
-            if i.code == "no_passage" and i.object_id not in old_pass
-        ]
+            if i.level != "error"
+            and category(i) == "Конфликт"
+            and (i.code, i.object_id) not in previous_conflicts
+        )
         for mid in ed.move:
             if (
                 mid not in after

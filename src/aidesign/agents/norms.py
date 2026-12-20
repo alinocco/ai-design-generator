@@ -3,7 +3,7 @@
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
-from ..catalog import CATALOG
+from ..catalog import CATALOG, COMPACT_SIZES
 from ..geometry.core import item_polygon, opening_polygon, room_polygon
 from ..geometry.validate import Issue
 from ..schemas import Layout, Plan, Rule
@@ -29,7 +29,13 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
                 o.id,
                 f"{o.id} — не задано открывание. Проверен только подход при расчёте.",
             )
-    lower = [(r, room_polygon(r)) for r in plan.below_rooms]
+    lower = [(r, room_polygon(r)) for r in plan.below_rooms if room_polygon(r).is_valid]
+    if len(lower) != len(plan.below_rooms):
+        flag(
+            "invalid_below",
+            None,
+            "Некорректный контур нижнего этажа исключён из проверки.",
+        )
     coverage = unary_union([p for r, p in lower if r.type != RT.other])
     if not lower:
         flag(
@@ -43,8 +49,15 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
             None,
             "Несущая способность части стен неизвестна. Изменение проёмов требует обследования.",
         )
-    if not any(f.kind == "gas" for f in plan.fixtures) and not any(
-        r.burners for r in plan.rooms
+    if any(
+        r.type in KITCHENS
+        and not r.electric_stove
+        and not r.burners
+        and not any(
+            f.kind == "gas" and room_polygon(r).distance(Point(f.at)) <= 300
+            for f in plan.fixtures
+        )
+        for r in plan.rooms
     ):
         flag(
             "unknown_gas",
@@ -100,9 +113,12 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
                     r.id,
                     "В кухне-гостиной по этажам проверяется только проекция гарнитура.",
                 )
-            if r.type in KITCHENS and any(  # noqa: SIM102
-                f.kind == "gas" and poly.distance(Point(f.at)) <= 300
-                for f in plan.fixtures
+            if r.type in KITCHENS and (
+                r.burners
+                or any(  # noqa: SIM102
+                    f.kind == "gas" and poly.distance(Point(f.at)) <= 300
+                    for f in plan.fixtures
+                )
             ):
                 if r.type == RT.kitchen_living or any(
                     o.kind == "passage"
@@ -114,8 +130,52 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
                         r.id,
                         "Газ и открытая кухня. Проверьте изоляцию и вентиляцию со специалистом.",
                     )
+    from ..geometry.clearance import open_access, room_doors
+    from ..solver.room import _blocked_geometry
+    from shapely import affinity
+    from shapely.geometry import box
+
+    for rid in sorted({i.room for i in layout.items}):
+        if not room_doors(plan, rid) and not open_access(plan, layout, rid):
+            flag(
+                "unknown_entry",
+                rid,
+                f"{rid} — доступ через соседнее помещение не подтверждён. Уточните проём и расстановку.",
+            )
+        poly = room_polygon(plan.room(rid))
+        _, approach = _blocked_geometry(plan, rid, poly)
+        for it in (i for i in layout.items if i.room == rid):
+            if item_polygon(it).intersection(approach).area > 1000:
+                flag("blocked_approach", it.id, f"{it.id} занимает часть зоны входа.")
     for it in layout.items:
         room = plan.room(it.room)
+        if (it.w, it.d) in COMPACT_SIZES.get(it.type, ()):
+            flag(
+                "compact_size",
+                it.id,
+                f"{it.id} — компактная раковина {it.w:g} × {it.d:g} мм. Проверьте модель прибора и подключение.",
+            )
+        if room.type in WET and it.type in CATALOG and CATALOG[it.type].clear_front:
+            depth = CATALOG[it.type].clear_front
+            zone = affinity.translate(
+                affinity.rotate(
+                    box(-it.w / 2, it.d / 2, it.w / 2, it.d / 2 + depth),
+                    it.rotation,
+                    origin=(0, 0),
+                ),
+                it.x,
+                it.y,
+            )
+            if zone.difference(room_polygon(room)).area > 1000 or any(
+                zone.intersection(item_polygon(other)).area > 1000
+                for other in layout.items
+                if other.room == it.room and it.id != other.id
+            ):
+                flag(
+                    "front_blocked",
+                    it.id,
+                    f"Перед {it.id} недостаточно свободного места для обслуживания ({depth} мм).",
+                )
         poly = room_polygon(room)
         foot = item_polygon(it)
         spec = CATALOG.get(it.type)
@@ -165,9 +225,6 @@ def review(plan: Plan, layout: Layout, constraints=()) -> list[Issue]:
                 "error",
             )
         if c.rule == Rule.min_clearance:
-            from shapely import affinity
-            from shapely.geometry import box
-
             for it in hits:
                 mm = float(c.params.get("mm", 0))
                 front = box(-it.w / 2, it.d / 2, it.w / 2, it.d / 2 + mm)
