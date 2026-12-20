@@ -173,6 +173,7 @@ def actions_to_constraints(actions, plan: Plan, layout: Layout | None, *, source
         room, warn = resolve_room(plan, a.room)
         if warn:
             out.warnings.append(warn)
+            continue  # Не расширять неясную комнату до всей квартиры
         act = a.action
         if act == "добавить":
             t = resolve_type_for_new(a.object, room, plan)

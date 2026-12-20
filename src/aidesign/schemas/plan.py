@@ -141,10 +141,11 @@ class Plan(BaseModel):
     walls: list[Wall] = []
     openings: list[Opening] = []
     rooms: list[Room] = []
+    below_rooms: list[Room] = Field(default_factory=list, description="Комнаты другого жилья снизу, совмещённые в мм")
     fixtures: list[Fixture] = []
     source: PlanSource = PlanSource()
 
-    @field_validator("walls", "openings", "rooms", "fixtures")
+    @field_validator("walls", "openings", "rooms", "below_rooms", "fixtures")
     @classmethod
     def _unique_ids(cls, items):
         ids = [i.id for i in items]

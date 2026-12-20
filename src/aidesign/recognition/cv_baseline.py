@@ -258,7 +258,7 @@ def read_area_labels(img: np.ndarray) -> list[tuple[float, float, float]]:
 # --- сборка ---------------------------------------------------------------------------
 
 def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
-    img = cv2.imread(str(path))
+    img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise FileNotFoundError(path)
     mask, t = wall_mask(img)

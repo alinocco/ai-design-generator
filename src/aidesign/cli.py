@@ -38,8 +38,19 @@ def _load(path: str) -> tuple[Plan, ProjectState | None]:
 
 
 def cmd_validate(args) -> int:
-    plan, _ = _load(args.path)
+    from .agents.norms import review
+    from .geometry.clearance import check_layout
+    from .geometry.validate import Issue
+    from .schemas import Layout
+    plan, state = _load(args.path)
     issues = validate_plan(plan)
+    if not any(i.code=="room_invalid" for i in issues):
+        layout=state.layout if state and state.layout else Layout()
+        issues.extend(review(plan,layout,state.constraints if state else []))
+        issues.extend(check_layout(plan,layout))
+        for rid,keys in layout.unplaced.items():
+            issues.append(Issue(level="warning",code="not_placed",object_id=rid,
+                                message=f"Не поместились обязательные предметы {', '.join(keys)}"))
     print(f"Помещений: {len(plan.rooms)}, стен: {len(plan.walls)}, проёмов: {len(plan.openings)}, "
           f"площадь без балконов: {total_area_m2(plan):.1f} м²")
     for i in issues:

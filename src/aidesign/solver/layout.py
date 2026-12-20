@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..catalog import program_for
-from ..geometry.clearance import check_layout
+from ..catalog import CATALOG, HOME_ROOMS, Request, program_for
+from ..geometry.clearance import MIN_PASSAGE_MM, WET_PASSAGE_MM, WET_ROOMS, check_layout
 from ..geometry.core import room_area_m2
 from ..geometry.validate import Issue
-from ..catalog import CATALOG, HOME_ROOMS, Request
-from ..geometry.clearance import MIN_PASSAGE_MM, WET_PASSAGE_MM, WET_ROOMS
 from ..schemas import Brief, Constraint, ConstraintSource, Item, Layout, Plan, Rule
 from .room import RoomResult, solve_room
 
@@ -18,7 +16,9 @@ from .room import RoomResult, solve_room
 class LayoutResult:
     layout: Layout
     rooms: list[RoomResult] = field(default_factory=list)
-    issues: list[Issue] = field(default_factory=list)  # от Критика (геометрия) и от солвера
+    issues: list[Issue] = field(
+        default_factory=list
+    )  # от Критика (геометрия) и от солвера
 
     @property
     def unplaced(self) -> dict[str, list[str]]:
@@ -29,7 +29,9 @@ def _room_constraints(constraints: list[Constraint], room_id: str) -> list[Const
     return [c for c in constraints if c.room in (None, room_id)]
 
 
-def _requirements(plan: Plan, constraints: list[Constraint]) -> dict[str, list[Constraint]]:
+def _requirements(
+    plan: Plan, constraints: list[Constraint]
+) -> dict[str, list[Constraint]]:
     """Правила require → комната, куда добавить предмет.
 
     Без указанной комнаты берём самую большую комнату подходящего типа (HOME_ROOMS)."""
@@ -49,15 +51,23 @@ def _requirements(plan: Plan, constraints: list[Constraint]) -> dict[str, list[C
     return out
 
 
-def _apply_requirements(requests: list[Request], reqs: list[Constraint]) -> list[Request]:
+def _apply_requirements(
+    requests: list[Request], reqs: list[Constraint]
+) -> list[Request]:
     requests = list(requests)
     for c in reqs:
         if c.subject not in CATALOG:
             continue
         hit = next((r for r in requests if c.subject in r.alternatives), None)
         if hit is None:
-            requests.append(Request((c.subject,), required=c.kind == "hard",
-                                    weight=int(300 * (c.weight or 1)), key=c.subject))
+            requests.append(
+                Request(
+                    (c.subject,),
+                    required=c.kind == "hard",
+                    weight=int(300 * (c.weight or 1)),
+                    key=c.subject,
+                )
+            )
         else:
             # «нужна именно ванна» — выбранный тип становится первым и единственным
             if len(hit.alternatives) > 1:
@@ -103,24 +113,49 @@ def generate_layout(
     results: list[RoomResult] = []
     jobs = {}  # room_id → (requests, constraints, fixed)
     for room in plan.rooms:
-        prev_items = [i for i in (previous.items if previous else []) if i.room == room.id]
+        prev_items = [
+            i for i in (previous.items if previous else []) if i.room == room.id
+        ]
         if rooms is not None and room.id not in rooms:
             items.extend(prev_items)
             continue
         # вместе с предметом остаются его пристройки (кровать → тумбочки)
-        fixed = [i for i in prev_items
-                 if i.id in keep_ids or any(i.id.startswith(k + "_") for k in keep_ids)]
+        fixed = [
+            i
+            for i in prev_items
+            if i.id in keep_ids or any(i.id.startswith(k + "_") for k in keep_ids)
+        ]
         fixed_keys = {i.id.removeprefix(f"{room.id}_") for i in fixed}
         requests = _apply_requirements(
             program_for(room.type, room_area_m2(room), remote, adults),
-            required_by_room.get(room.id, []))
-        requests = [r for r in requests if r.key not in fixed_keys]
+            required_by_room.get(room.id, []),
+        )
+        excluded = {
+            c.subject
+            for c in _room_constraints(constraints, room.id)
+            if c.rule == Rule.exclude
+        }
+        requests = [
+            r
+            for r in requests
+            if r.key not in fixed_keys
+            and not any(i.type in r.alternatives for i in fixed)
+            and not set(r.alternatives) <= excluded
+        ]
         if not requests:
             items.extend(fixed)
             continue
         jobs[room.id] = (requests, _room_constraints(constraints, room.id), fixed)
-        rr = solve_room(plan, room.id, requests, jobs[room.id][1], fixed=fixed,
-                        time_limit=time_limit, seed=seed, avoid=avoid_by_room.get(room.id))
+        rr = solve_room(
+            plan,
+            room.id,
+            requests,
+            jobs[room.id][1],
+            fixed=fixed,
+            time_limit=time_limit,
+            seed=seed,
+            avoid=avoid_by_room.get(room.id),
+        )
         results.append(rr)
         items.extend(fixed + rr.items)
 
@@ -142,35 +177,179 @@ def generate_layout(
         changed = False
         for room_id, types in flagged.items():
             requests, cons, fixed = jobs[room_id]
-            passage = WET_PASSAGE_MM if plan.room(room_id).type in WET_ROOMS else MIN_PASSAGE_MM
-            have = {c.subject: c.params.get("mm", 0) for c in cons if c.rule == Rule.min_clearance}
-            extra = [Constraint(id=f"critic_{room_id}_{t}", kind="hard", rule=Rule.min_clearance,
-                                subject=t, room=room_id, source=ConstraintSource.system,
-                                params={"mm": int(max(have.get(t, CATALOG[t].clear_front), 0)
-                                                  + passage)})
-                     for t in sorted(types)]
-            new_cons = [c for c in cons if not (c.rule == Rule.min_clearance and c.subject in types)]
+            passage = (
+                WET_PASSAGE_MM
+                if plan.room(room_id).type in WET_ROOMS
+                else MIN_PASSAGE_MM
+            )
+            have = {
+                c.subject: c.params.get("mm", 0)
+                for c in cons
+                if c.rule == Rule.min_clearance
+            }
+            extra = [
+                Constraint(
+                    id=f"critic_{room_id}_{t}",
+                    kind="hard",
+                    rule=Rule.min_clearance,
+                    subject=t,
+                    room=room_id,
+                    source=ConstraintSource.system,
+                    params={
+                        "mm": int(max(have.get(t, CATALOG[t].clear_front), 0) + passage)
+                    },
+                )
+                for t in sorted(types)
+            ]
+            new_cons = [
+                c
+                for c in cons
+                if not (c.rule == Rule.min_clearance and c.subject in types)
+            ]
             new_cons += extra
             old = next(r for r in results if r.room_id == room_id)
-            rr = solve_room(plan, room_id, requests, new_cons, fixed=fixed,
-                            time_limit=time_limit, seed=seed, avoid=avoid_by_room.get(room_id))
-            if len(rr.unplaced) > len(old.unplaced):
+            rr = solve_room(
+                plan,
+                room_id,
+                requests,
+                new_cons,
+                fixed=fixed,
+                time_limit=time_limit,
+                seed=seed,
+                avoid=avoid_by_room.get(room_id),
+            )
+            if not set(rr.unplaced) <= set(old.unplaced) or rr.status not in (
+                "OPTIMAL",
+                "FEASIBLE",
+            ):
                 continue
-            trial = Layout(variant=variant, items=[i for i in layout.items if i.room != room_id]
-                           + fixed + rr.items)
+            trial = Layout(
+                variant=variant,
+                items=[i for i in layout.items if i.room != room_id] + fixed + rr.items,
+            )
             trial_issues = check_layout(plan, trial)
             n_old = sum(1 for i in issues if i.object_id in {x.id for x in old.items})
-            n_new = sum(1 for i in trial_issues if i.object_id in {x.id for x in rr.items})
-            if n_new < n_old:
-                rr.notes.append("пересчитано после замечания Критика: " + ", ".join(sorted(types)))
+            n_new = sum(
+                1 for i in trial_issues if i.object_id in {x.id for x in rr.items}
+            )
+            if n_new < n_old and sum(i.level == "error" for i in trial_issues) <= sum(
+                i.level == "error" for i in issues
+            ):
+                rr.notes.append(
+                    "пересчитано после замечания Критика: " + ", ".join(sorted(types))
+                )
                 results[results.index(old)] = rr
                 jobs[room_id] = (requests, new_cons, fixed)
                 layout, issues, changed = trial, trial_issues, True
         if not changed:
             break
 
+    # Если увеличение отступа не помогло, пробуем иную позицию недоступного
+    # предмета и альтернативный прибор из той же программы (ванна / душ).
+    if critic_rounds:
+        for index, old in enumerate(results):
+            rid = old.room_id
+            blocked = {i.object_id for i in issues if i.code == "no_passage"}
+            stuck = [i for i in old.items if i.id in blocked]
+            if not stuck:
+                continue
+            reqs, cons, fixed = jobs[rid]
+            attempts = [(cons, stuck)]
+            for req in reqs:
+                if len(req.alternatives) > 1 and req.key == "bath":
+                    for it in old.items:
+                        if it.type in req.alternatives and not any(
+                            c.rule == Rule.require and c.subject == it.type
+                            for c in cons
+                        ):
+                            skip = Constraint(
+                                id="retry",
+                                kind="hard",
+                                subject=it.type,
+                                rule=Rule.exclude,
+                                room=rid,
+                                source=ConstraintSource.system,
+                            )
+                            attempts.append((cons + [skip], []))
+            for rules, skip_items in attempts:
+                rr = solve_room(
+                    plan,
+                    rid,
+                    reqs,
+                    rules,
+                    fixed=fixed,
+                    time_limit=time_limit,
+                    seed=seed,
+                    avoid=avoid_by_room.get(rid, []) + skip_items,
+                )
+                if rr.status not in ("OPTIMAL", "FEASIBLE") or not set(
+                    rr.unplaced
+                ) <= set(old.unplaced):
+                    continue
+                candidate = Layout(
+                    items=[i for i in layout.items if i.room != rid] + fixed + rr.items,
+                    variant=variant,
+                )
+                trial = check_layout(plan, candidate)
+                if any(i.level == "error" for i in trial) or len(trial) >= len(issues):
+                    continue
+                rr.notes.append("Критик нашёл вариант с лучшим проходом")
+                results[index], layout, issues, old = rr, candidate, trial, rr
+                if not any(i.id in {q.object_id for q in trial} for i in rr.items):
+                    break
+    # Последний шаг: пробуем освобождать пол только за счёт необязательных
+    # комплектов. Сравнение локальное, обязательные и закреплённые не трогаем.
+    for rr in results if critic_rounds else []:
+        rid = rr.room_id
+        reqs, cons, fixed = jobs[rid]
+        protected = {c.subject for c in cons if c.rule in (Rule.require, Rule.keep)}
+        protected.update(i.id for i in avoid_by_room.get(rid, []))
+
+        def cost(furniture, fixed=fixed):
+            local = check_layout(plan, Layout(items=fixed + furniture))
+            return (sum(i.level == "error" for i in local), len(local))
+
+        current = cost(rr.items)
+        if current == (0, 0):
+            continue
+        while current != (0, 0):
+            best, chosen = current, None
+            for req in sorted(reqs, key=lambda x: x.weight):
+                if req.required:
+                    continue
+                key = f"{rid}_{req.key}"
+                group = [
+                    i for i in rr.items if i.id == key or i.id.startswith(key + "_")
+                ]
+                if not group or any(
+                    i.type in protected or i.id in protected for i in group
+                ):
+                    continue
+                trial_items = [i for i in rr.items if i not in group]
+                candidate = cost(trial_items)
+                if candidate < best:
+                    best, chosen = candidate, group
+            if not chosen:
+                break
+            rr.notes.append("Ради прохода снят необязательный комплект " + chosen[0].id)
+            rr.items = [i for i in rr.items if i not in chosen]
+            layout.items = [i for i in layout.items if i not in chosen]
+            current = best
+    issues = check_layout(plan, layout)
     for rr in results:
         for key in rr.unplaced:
-            issues.append(Issue(code="not_placed", level="warning", object_id=rr.room_id,
-                                message=f"В комнате {rr.room_id} не поместилось: {key}."))
+            issues.append(
+                Issue(
+                    code="not_placed",
+                    level="warning",
+                    object_id=rr.room_id,
+                    message=f"В комнате {rr.room_id} не поместилось: {key}.",
+                )
+            )
+    if previous and rooms is not None:
+        layout.unplaced = {k: v for k, v in previous.unplaced.items() if k not in rooms}
+    layout.unplaced.update({rr.room_id: rr.unplaced for rr in results if rr.unplaced})
+    from ..agents.norms import review
+
+    issues.extend(review(plan, layout, constraints))
     return LayoutResult(layout=layout, rooms=results, issues=issues)

@@ -7,6 +7,11 @@ from __future__ import annotations
 
 import math
 from html import escape
+from ..catalog import CATALOG
+
+SHORT = {"bed_double":"Кровать", "bed_single":"Кровать","nightstand":"Тумба",
+         "kitchen_run":"Гарнитур","hall_wardrobe":"Шкаф","washer":"СМ",
+         "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол."}
 
 from shapely.geometry import Point as SPoint, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -119,8 +124,11 @@ def render_plan(
             o.append(f"<path d='{_path(p)}' fill='#FFFFFF' fill-opacity='0.92' stroke='{stroke}' "
                      f"stroke-width='{sw * 2:.1f}'/>")
             c = p.centroid
-            o.append(f"<text x='{c.x:.0f}' y='{c.y + font * 0.3:.0f}' font-size='{font * 0.75:.0f}' "
-                     f"fill='{MUTE}' text-anchor='middle'>{escape(it.type)}</text>")
+            label = SHORT.get(it.type, CATALOG[it.type].name_ru if it.type in CATALOG else it.type)
+            angle = -90 if p.bounds[3]-p.bounds[1] > (p.bounds[2]-p.bounds[0])*1.15 else 0
+            fs = min(font*.92, max(it.w,it.d)/(len(label)*.69+1), min(it.w,it.d)*.45)
+            o.append(f"<text transform='rotate({angle} {c.x:.0f} {c.y:.0f})' x='{c.x:.0f}' y='{c.y + fs * 0.3:.0f}' font-size='{fs:.0f}' "
+                     f"fill='{MUTE}' text-anchor='middle'>{escape(label)}</text>")
 
     for f in plan.fixtures:
         color = ACCENT if f.kind.value.endswith("riser") else MUTE

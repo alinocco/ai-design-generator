@@ -28,7 +28,7 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from ..catalog import CATALOG, Request, Spec
-from ..geometry.core import door_swing, item_polygon, opening_polygon, room_polygon
+from ..geometry.core import door_swing, item_polygon, opening_polygon, room_polygon, walls_geometry
 from ..schemas import Constraint, FixtureKind, Item, OpeningKind, Plan, Rule
 
 REQUIRED_WEIGHT = 10_000
@@ -74,6 +74,8 @@ def _blocked_geometry(plan: Plan, room_id: str, room: Polygon):
     В подходы нельзя ставить предметы, но зона обслуживания может на них заходить:
     это тот же свободный пол."""
     parts, approach = [], []
+    if plan.source.kind == "recognized":
+        parts.append(walls_geometry(plan).intersection(room))
     for o in plan.openings:
         zone = opening_polygon(plan, o).buffer(60)
         if not room.intersects(zone):
@@ -186,6 +188,7 @@ def solve_room(
     room = room_polygon(plan.room(room_id))
     if not room.is_valid or room.area < 1e6:
         res.status = "skipped"
+        res.unplaced = [r.key for r in requests if r.required]
         return res
     if grid is None:  # в санузлах счёт идёт на сантиметры: шаг 50 мм съедает до 10 см ширины
         grid = 25 if room.area < 8e6 else 50
@@ -200,7 +203,7 @@ def solve_room(
         if c.rule == Rule.within_riser_radius:
             riser_r[c.subject] = int(c.params.get("mm", DEFAULT_RISER_RADIUS))
         elif c.rule == Rule.min_clearance:
-            clear_override[c.subject] = int(c.params.get("mm", 0))
+            clear_override[c.subject] = max(clear_override.get(c.subject, 0), int(c.params.get("mm", 0)))
         elif c.rule == Rule.against_wall and c.kind == "hard":
             hard_wall.add(c.subject)
         elif c.rule == Rule.near and c.target:
@@ -230,6 +233,11 @@ def solve_room(
               and room.buffer(300).contains(Point(f.at))]
     fixtures_by_id = {f.id: f for f in plan.fixtures}
 
+    lower = [room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")]
+    envelope = room.envelope
+    forbidden = _blocked_rects(envelope.buffer(grid).difference(unary_union(lower)),
+                               gx0, gy0, nx, ny, grid) if lower else []
+
     m = cp_model.CpModel()
     # Два уровня непересечения:
     #  1) предмет + половина его зоны обслуживания не пересекаются друг с другом и со всем занятым —
@@ -250,7 +258,7 @@ def solve_room(
         alts = [a for a in req.alternatives if a not in excluded]
         for alt_rank, alt in enumerate(alts):
             spec = CATALOG[alt]
-            cf = clear_override.get(alt, spec.clear_front)
+            cf = max(spec.clear_front, clear_override.get(alt, 0))
             ca = spec.clear_around
             wall = spec.against_wall or alt in hard_wall
             attach = tuple(a for a in spec.attach if a[0] not in excluded)
@@ -347,13 +355,23 @@ def solve_room(
                     # центр предмета в полуклетках: 2·cx = 2·fx + fw
                     cx2, cy2 = 2 * fx + fw, 2 * fy + fh
                     if spec.plumbing and risers:
-                        r = risers[0]
-                        R2 = 2 * math.ceil(riser_r.get(alt, DEFAULT_RISER_RADIUS) / grid)
-                        rx2, ry2 = round(2 * r.at[0] / grid), round(2 * r.at[1] / grid)
-                        m.Add(cx2 - rx2 <= R2).OnlyEnforceIf(p)
-                        m.Add(rx2 - cx2 <= R2).OnlyEnforceIf(p)
-                        m.Add(cy2 - ry2 <= R2).OnlyEnforceIf(p)
-                        m.Add(ry2 - cy2 <= R2).OnlyEnforceIf(p)
+                        # Ближайший из доступных стояков. Метрика L∞ как в исходной модели.
+                        radius = 2 * riser_r.get(alt, DEFAULT_RISER_RADIUS)
+                        choices = []
+                        for riser in risers:
+                            pick = m.NewBoolVar("")
+                            choices.append(pick)
+                            for center, coord in zip((cx2, cy2), riser.at):
+                                m.Add(center * grid <= math.floor(2 * coord + radius)).OnlyEnforceIf(pick)
+                                m.Add(center * grid >= math.ceil(2 * coord - radius)).OnlyEnforceIf(pick)
+                        m.Add(sum(choices) == p)
+                    if spec.plumbing:
+                        for xx, yy, ww, hh in forbidden:
+                            sides = [m.NewBoolVar("") for _ in range(4)]
+                            for side, cond in zip(sides, (fx + fw <= xx, fx >= xx + ww,
+                                                         fy + fh <= yy, fy >= yy + hh)):
+                                m.Add(cond).OnlyEnforceIf(side)
+                            m.AddBoolOr(sides).OnlyEnforceIf(p)
 
                     targets = []
                     if spec.near_window and windows:
@@ -368,6 +386,8 @@ def solve_room(
                         elif tgt in fixtures_by_id:
                             pts = [fixtures_by_id[tgt].at]
                         if not pts:
+                            if kind == "hard":
+                                m.Add(p == 0)
                             continue
                         dists = []
                         for px, py in pts:

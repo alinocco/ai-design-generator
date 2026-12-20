@@ -22,9 +22,11 @@ class VersionStore:
         d = self._dir(state.project_id)
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"v{state.version:04d}.json"
-        if path.exists():
-            raise FileExistsError(f"версия {state.version} уже сохранена: версии не перезаписываются")
-        path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+        try:
+            with path.open("x", encoding="utf-8") as file:
+                file.write(state.model_dump_json(indent=2))
+        except FileExistsError as exc:
+            raise FileExistsError(f"версия {state.version} уже сохранена: версии не перезаписываются") from exc
         return path
 
     def versions(self, project_id: str) -> list[int]:

@@ -16,7 +16,7 @@ from .core import door_swing, item_polygon, opening_polygon, room_polygon
 from .validate import Issue
 
 MIN_PASSAGE_MM = 700.0
-WET_PASSAGE_MM = 600.0  # в санузлах норма — 600 мм свободного места перед прибором
+WET_PASSAGE_MM = 600.0  # проектный порог ширины прохода в санузлах
 WET_ROOMS = {RoomType.bathroom, RoomType.toilet}
 
 

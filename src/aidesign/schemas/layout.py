@@ -27,4 +27,5 @@ class Item(BaseModel):
 class Layout(BaseModel):
     variant: str = "A"
     items: list[Item] = []
+    unplaced: dict[str, list[str]] = Field(default_factory=dict)
     score: float | None = None
