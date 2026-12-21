@@ -4,6 +4,8 @@
 - без окна и у входной двери → прихожая;
 - без окна, до 2,5 м² → кладовая/туалет (кладовая, если есть санузел крупнее);
 - без окна, до 9 м² → санузел; без окна и больше → коридор;
+- кухня уже известна (две подписи-зоны в одном помещении → кухня-гостиная): остальные
+  комнаты с окном — спальни (при отдельной кухне самая большая — гостиная);
 - с окном: самое большое → гостиная (кухня-гостиная, если отдельной кухни не нашлось),
   самое маленькое из 5–13 м² при трёх и более комнатах с окном → кухня, остальные → спальни.
 
@@ -41,6 +43,15 @@ def infer_room_types(plan: Plan, only_unknown: bool = True) -> Plan:
         else:
             r.type = RoomType.corridor
         r.confidence = min(r.confidence, 0.4)
+
+    # кухня уже известна (например, по зонам открытой планировки): остальные светлые — жилые
+    known = {r.type for r in plan.rooms if r not in targets}
+    if RoomType.kitchen_living in known or RoomType.kitchen in known:
+        for r in lit:
+            r.type = RoomType.living if (RoomType.kitchen in known and r is lit[-1]
+                                         and len(lit) >= 2) else RoomType.bedroom
+            r.confidence = min(r.confidence, 0.4)
+        return plan
 
     kitchen = None
     if len(lit) >= 3:

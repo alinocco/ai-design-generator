@@ -289,7 +289,7 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
 
     # помещения: watershed по свободной площади, семена — подписи площадей в центрах комнат;
     # граница между соседними семенами ложится в самое узкое место — в дверной проём
-    room_polys, seed_area = _rooms_watershed(img.shape[:2], outer, closed, mask, labels_in, t)
+    room_polys, seed_area, zones = _rooms_watershed(img.shape[:2], outer, closed, mask, labels_in, t)
     if not labels_in:
         notes.append("подписи площадей не найдены — помещения выделены только по проёмам")
 
@@ -331,16 +331,40 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     if not any(o.kind == OpeningKind.entrance for o in openings):
         notes.append("входная дверь не найдена")
 
-    label_of = seed_area
+    label_of = dict(seed_area)
+    zone_rooms = []
+    for i, parts in zones.items():
+        area = room_polys[i].area * k * k / 1e6
+        total = sum(parts)
+        own = seed_area.get(i)
+        own_ok = own is not None and abs(area - own) <= 0.10 * own
+        if abs(area - total) <= 0.10 * total and not own_ok:
+            label_of[i] = round(total, 2)
+            zone_rooms.append(i)
     rooms: list[Room] = []
     for i, p in enumerate(room_polys):
         poly = Polygon(p.exterior).simplify(t * 0.2)
         coords = [pt(c) for c in list(poly.exterior.coords)[:-1]]
+        if i in zone_rooms:
+            notes.append(f"r{i + 1}: подписи " + " + ".join(f"{z:g}" for z in zones[i])
+                         + " в одном помещении — зоны открытой планировки")
         rooms.append(Room(id=f"r{i + 1}", type=RoomType.other, polygon=coords,
                           label_area_m2=label_of.get(i), confidence=0.7))
 
     plan = Plan(walls=walls, openings=openings, rooms=rooms,
                 source=PlanSource(kind="recognized", ref=Path(path).name, mm_per_px=round(k, 3)))
+    # две подписи-зоны в комнате с окном — открытая кухня-гостиная; такая комната одна: самая большая
+    from ..geometry.core import opening_polygon, room_polygon
+
+    win = [opening_polygon(plan, o).buffer(80) for o in openings if o.kind == OpeningKind.window]
+    # строго: ровно две зоны — жилая от 10 м² и кухонная 3–12 м². Если распознавание пропустило
+    # стену, в одну область попадают санузел с прихожей или спальня с санузлом — их не трогаем
+    cand = [i for i in zone_rooms
+            if len(zones[i]) == 2 and max(zones[i]) >= 10 and 3 <= min(zones[i]) <= 12
+            and any(room_polygon(rooms[i]).intersects(w) for w in win)]
+    if cand:
+        best = max(cand, key=lambda i: room_polys[i].area)
+        rooms[best].type, rooms[best].confidence = RoomType.kitchen_living, 0.5
     from ..geometry.room_types import infer_room_types
 
     infer_room_types(plan)  # грубая догадка по геометрии; позже — VLM
@@ -389,7 +413,9 @@ def _rooms_watershed(shape, outer: Polygon, closed, wall_mask_px: np.ndarray, la
     dist = cv2.distanceTransform(free, cv2.DIST_L2, 5)
     markers = watershed(-dist, markers, mask=free.astype(bool))
 
-    polys, seed_area = [], {}
+    _merge_zones(markers, free, seeds, t)
+
+    polys, seed_area, zones = [], {}, {}
     for sid, area in enumerate(seeds, start=2):
         region = ((markers == sid) & (free == 1)).astype(np.uint8)
         if region.sum() < (2 * t) ** 2:
@@ -400,10 +426,46 @@ def _rooms_watershed(shape, outer: Polygon, closed, wall_mask_px: np.ndarray, la
             continue
         poly = Polygon(cnt[:, 0, :].astype(float)).buffer(0)
         poly = max(_parts(poly), key=lambda p: p.area) if not isinstance(poly, Polygon) else poly
-        if area is not None:
-            seed_area[len(polys)] = area
+        own, absorbed = area
+        if own is not None:
+            seed_area[len(polys)] = own
+        if absorbed:
+            zones[len(polys)] = ([own] if own is not None else []) + absorbed
         polys.append(poly)
-    return polys, seed_area
+    return polys, seed_area, zones
+
+
+def _merge_zones(markers: np.ndarray, free: np.ndarray, seeds: list, t: float) -> None:
+    """Крохотная область watershed → в соседа с самой длинной общей границей. Меняет markers и seeds.
+
+    Застройщик подписывает зоны открытой планировки отдельно (кухонная зона 5,8 и гостиная 13,3
+    через пунктир). Семя маленькой зоны у стены вырастает в щель меньше (2t)², раньше её
+    выбрасывали, и в комнате оставалась «дыра», похожая на перегородку. Теперь пиксели щели
+    отходят соседу, а её подпись запоминается как зона: seeds[i] = (своя, [поглощённые]).
+    Сложить ли подписи, решает recognize(): только если сумма сходится с площадью контура."""
+    k3 = np.ones((3, 3), np.uint8)
+    for i, s_ in enumerate(seeds):
+        seeds[i] = (s_, [])
+    changed = True
+    while changed:
+        changed = False
+        for a in range(2, len(seeds) + 2):
+            region = markers == a
+            size = int(region.sum())
+            if size == 0 or size >= (2 * t) ** 2:
+                continue
+            ring = cv2.dilate(region.astype(np.uint8), k3).astype(bool) & ~region
+            nb = markers[ring]
+            nb = nb[(nb >= 2) & (nb != a)]
+            if nb.size == 0:
+                continue
+            b = int(np.bincount(nb).argmax())
+            markers[region] = b
+            own_a, abs_a = seeds[a - 2]
+            own_b, abs_b = seeds[b - 2]
+            seeds[b - 2] = (own_b, abs_b + ([own_a] if own_a is not None else []) + abs_a)
+            seeds[a - 2] = (None, [])
+            changed = True
 
 
 def area_agreement(plan: Plan, tol: float = 0.05) -> tuple[int, int]:
