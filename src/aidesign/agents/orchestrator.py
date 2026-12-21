@@ -168,7 +168,7 @@ class Orchestrator:
                 parsed_to=[c.id for c in ed.constraints],
             )
         )
-        warnings = list(ed.warnings)
+        warnings = list(ed.warnings) + list(ed.notes)
         if dropped:
             warnings.append("отменены прежние правила: " + ", ".join(dropped))
 
@@ -276,7 +276,8 @@ class Orchestrator:
         if problems:
             return Turn(
                 state,
-                "Версия сохранена без изменений. " + " ".join(dict.fromkeys(problems)),
+                f"Правка не применена, остаётся версия {state.version}. "
+                + " ".join(dict.fromkeys(problems)),
                 False,
                 [],
                 res.issues,
@@ -412,7 +413,13 @@ _KEY_NAMES = {
 }  # ключи запросов, не типы каталога
 
 
+# Замечания самой расстановки (Критик). Остальное в res.issues — нормоконтроль.
+CRITIC_CODES = {"item_outside_room", "items_overlap", "blocks_door", "no_passage"}
+
+
 def _summary(res, rooms: list[str], prefix: str = "") -> str:
+    from .audit import category
+
     parts = [prefix.strip()] if prefix.strip() else []
     for room_id, keys in res.unplaced.items():
         names = [
@@ -420,10 +427,21 @@ def _summary(res, rooms: list[str], prefix: str = "") -> str:
             for k in keys
         ]
         parts.append(f"В {room_id} не поместилось: {', '.join(names)}.")
-    errors = [i for i in res.issues if i.level == "error"]
-    warns = [i for i in res.issues if i.level == "warning" and i.code != "not_placed"]
+    critic = [i for i in res.issues if i.code in CRITIC_CODES]
+    norms = [i for i in res.issues if i.code not in CRITIC_CODES and i.code != "not_placed"]
+    errors = [i for i in critic if i.level == "error"]
     if errors:
         parts.append(f"Критик нашёл ошибки: {len(errors)}.")
+    warns = [i for i in critic if i.level != "error"]
     if warns:
         parts.append("Замечания Критика: " + " ".join(i.message for i in warns[:3]))
+    # нормоконтроль: конфликты называем, «нет данных» и «проверить вручную» — одной строкой
+    conflicts = [i for i in norms if category(i) == "Конфликт"]
+    if conflicts:
+        parts.append("Нормоконтроль: " + " ".join(i.message for i in conflicts[:2]))
+    rest = len(norms) - len(conflicts)
+    if rest:
+        head = f"Ещё {rest}" if conflicts else f"Нормоконтроль: {rest}"
+        parts.append(f"{head} пунктов требуют данных или ручной проверки "
+                     "(вкладка «Проверки» или aidesign validate).")
     return " ".join(parts)
