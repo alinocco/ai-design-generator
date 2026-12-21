@@ -69,6 +69,27 @@ class _Option:
     alt_rank: int = 0
 
 
+# --- правила здравого смысла ---------------------------------------------------------
+# Вытяжка: короб от зонта до вентканала длиннее ~1 м и с поворотами плохо тянет,
+# поэтому ближайшая точка гарнитура — не дальше VENT_RADIUS от вентканала (метрика L∞).
+VENT_RADIUS = 1000
+# Правила мягкие, но дорогие: штраф меньше веса обязательного предмета (его лучше поставить
+# подальше, чем не поставить вовсе) и больше веса любого необязательного.
+VENT_PENALTY = 3000
+WINDOW_PENALTY = 1500
+# Допуск спинки от опорной стены. Опорные стены берутся по свободному полу, поэтому
+# допуск не нужен; 100 мм сужали проход к унитазу в тесных санузлах ResPlan.
+WALL_TOL = 0
+VENTED = {"kitchen_run"}
+# Высокое у стены не закрывает окно; изголовье кровати под окном тоже неудобно.
+NOT_BY_WINDOW = {"wardrobe", "hall_wardrobe", "bookcase", "fridge", "bed_double", "bed_single"}
+# Пары «лицом друг к другу»: диван напротив ТВ, на расстоянии 1,8–4,5 м, со сдвигом до 0,4 м.
+FACING = [("sofa", "tv_stand", 1800, 4500, 400, 400)]  # (кто, на что, мин, макс, сдвиг, бонус)
+# Пары «рядом»: обеденный стол у гарнитура в кухне-гостиной (L1 между центрами).
+CLOSE = [("dining_table", "kitchen_run", 2600, 120)]  # (кто, к чему, макс. мм, бонус)
+OPPOSITE = {0: 180, 180: 0, 90: 270, 270: 90}
+
+
 def _footprint_mm(size: tuple[int, int], rot: int) -> tuple[int, int]:
     w, d = size
     return (w, d) if rot in (0, 180) else (d, w)
@@ -192,6 +213,44 @@ def _wall_edges(room: Polygon, min_len: float = 300.0):
     return out
 
 
+def _cut_windows(edges, plan: Plan, room: Polygon, margin: float = 150.0):
+    """Те же отрезки стен, но без участков с окнами (плюс запас margin с каждой стороны)."""
+    wins = []
+    for o in plan.openings:
+        if o.kind != OpeningKind.window:
+            continue
+        poly = opening_polygon(plan, o)
+        if room.buffer(400).intersects(poly):
+            wins.append(poly.bounds)
+    if not wins:
+        return edges
+    out = {}
+    for rot, lst in edges.items():
+        res = []
+        for kind, c, a, b in lst:
+            spans = []
+            for x0, y0, x1, y1 in wins:
+                if kind == "h" and y0 - 400 <= c <= y1 + 400:
+                    spans.append((x0 - margin, x1 + margin))
+                elif kind == "v" and x0 - 400 <= c <= x1 + 400:
+                    spans.append((y0 - margin, y1 + margin))
+            pieces = [(a, b)]
+            for s0, s1 in spans:
+                nxt = []
+                for p0, p1 in pieces:
+                    if s1 <= p0 or s0 >= p1:
+                        nxt.append((p0, p1))
+                        continue
+                    if s0 > p0:
+                        nxt.append((p0, s0))
+                    if s1 < p1:
+                        nxt.append((s1, p1))
+                pieces = nxt
+            res += [(kind, c, p0, p1) for p0, p1 in pieces if p1 - p0 >= 300]
+        out[rot] = res
+    return out
+
+
 def solve_room(
     plan: Plan,
     room_id: str,
@@ -203,6 +262,7 @@ def solve_room(
     seed: int = 0,
     avoid: list[Item] | None = None,
     compact: bool = False,
+    floor_edges: bool = True,
 ) -> RoomResult:
     """avoid — прежние положения предметов, которые пользователь просил переставить:
     предмет того же типа не может снова накрыть центр старого места."""
@@ -243,6 +303,7 @@ def solve_room(
             Rule.keep,
             Rule.in_room,
             Rule.require,
+            Rule.facing,
         ):
             res.notes.append(
                 f"ограничение {c.id} ({c.rule.value}) солвер пока не учитывает"
@@ -262,7 +323,16 @@ def solve_room(
     shapely.prepare(free_all)
     rects = _blocked_rects(free_all, gx0, gy0, nx, ny, grid)
     rects_hard = _blocked_rects(free_hard, gx0, gy0, nx, ny, grid)
-    edges = _wall_edges(room)
+    # опорные стены — по свободному полу (контур минус стены): у распознанных планов контур
+    # комнаты может заходить в толстую стену на десятки сантиметров
+    floor = room.difference(walls_geometry(plan)) if floor_edges else room
+    if floor.geom_type != "Polygon":
+        parts = [g for g in getattr(floor, "geoms", []) if g.geom_type == "Polygon"]
+        floor = max(parts, key=lambda g: g.area) if parts else room
+    if floor.is_empty or floor.area < 0.5 * room.area:
+        floor = room
+    edges = _wall_edges(floor.simplify(20))
+    edges_no_window = _cut_windows(edges, plan, room)
 
     windows = [
         o
@@ -277,6 +347,12 @@ def solve_room(
         and room.buffer(300).contains(Point(f.at))
     ]
     fixtures_by_id = {f.id: f for f in plan.fixtures}
+    vents = [
+        f
+        for f in plan.fixtures
+        if f.kind == FixtureKind.vent and room.buffer(300).contains(Point(f.at))
+    ]
+    centers: dict[int, tuple] = {}  # id(опции) → (2·cx, 2·cy) в полуклетках
 
     lower = [
         room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")
@@ -307,6 +383,8 @@ def solve_room(
 
     options: list[_Option] = []
     objective = []
+    far_from_vent: list = []
+    at_window_vars: list = []
     by_req: dict[str, list[_Option]] = {}
     for req in requests:
         alts = [a for a in req.alternatives if a not in excluded]
@@ -332,7 +410,12 @@ def solve_room(
                     fw, fh = math.ceil(fw_mm / grid), math.ceil(fh_mm / grid)
                     if fw > nx or fh > ny:
                         continue
-                    cand_edges = edges[rot] if wall else []
+                    # (отрезок, у окна ли): высокое может встать и у окна, но со штрафом
+                    cand_edges = (
+                        [(e, False) for e in edges_no_window[rot]] + [(e, True) for e in edges[rot]]
+                        if wall and alt in NOT_BY_WINDOW
+                        else [(e, False) for e in edges[rot]] if wall else []
+                    )
                     if wall and not cand_edges:
                         continue
 
@@ -404,17 +487,21 @@ def solve_room(
 
                     if wall:
                         bs = []
-                        for kind, c, a, b in cand_edges:
+                        for (kind, c, a, b), at_window in cand_edges:
                             if kind == "h":
                                 lo, hi = math.ceil(a / grid), math.floor(b / grid) - fw
                                 if hi < lo:
                                     continue
                                 bvar = m.NewBoolVar("")
+                                # «у стены» с допуском WALL_TOL: контур распознанной комнаты
+                                # может на несколько сантиметров заходить в стену
                                 if rot == 0:
-                                    m.Add(fy == math.ceil(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(fy >= math.ceil(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(fy <= math.ceil((c + WALL_TOL) / grid)).OnlyEnforceIf(bvar)
                                 else:
+                                    m.Add(fy + fh <= math.floor(c / grid)).OnlyEnforceIf(bvar)
                                     m.Add(
-                                        fy + fh == math.floor(c / grid)
+                                        fy + fh >= math.floor((c - WALL_TOL) / grid)
                                     ).OnlyEnforceIf(bvar)
                                 m.Add(fx >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fx <= hi).OnlyEnforceIf(bvar)
@@ -424,14 +511,19 @@ def solve_room(
                                     continue
                                 bvar = m.NewBoolVar("")
                                 if rot == 270:
-                                    m.Add(fx == math.ceil(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(fx >= math.ceil(c / grid)).OnlyEnforceIf(bvar)
+                                    m.Add(fx <= math.ceil((c + WALL_TOL) / grid)).OnlyEnforceIf(bvar)
                                 else:
+                                    m.Add(fx + fw <= math.floor(c / grid)).OnlyEnforceIf(bvar)
                                     m.Add(
-                                        fx + fw == math.floor(c / grid)
+                                        fx + fw >= math.floor((c - WALL_TOL) / grid)
                                     ).OnlyEnforceIf(bvar)
                                 m.Add(fy >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fy <= hi).OnlyEnforceIf(bvar)
                             bs.append(bvar)
+                            if at_window:
+                                objective.append(-WINDOW_PENALTY * bvar)
+                                at_window_vars.append((req.key, bvar))
                         if not bs:
                             m.Add(p == 0)
                         else:
@@ -468,6 +560,32 @@ def solve_room(
                                     center * grid >= math.ceil(2 * coord - radius)
                                 ).OnlyEnforceIf(pick)
                         m.Add(sum(choices) == p)
+                    if alt in VENTED and vents:
+                        # ближайшая точка гарнитура — не дальше VENT_RADIUS от одного из каналов
+                        picks = []
+                        for v in vents:
+                            pick = m.NewBoolVar("")
+                            picks.append(pick)
+                            vx, vy = v.at
+                            # меряем от самого гарнитура, без пристроек: холодильник у канала
+                            # вытяжке не помогает
+                            lw = sum(aw for _, aw, _, side in att if side in ("left", "both"))
+                            if rot in (0, 90):
+                                lo = (fx if rot == 0 else fy) * grid + lw
+                                hi = lo + own[0]
+                            else:
+                                hi = ((fx + fw) if rot == 180 else (fy + fh)) * grid - lw
+                                lo = hi - own[0]
+                            along, across = (vx, vy) if rot in (0, 180) else (vy, vx)
+                            a0, a1 = (fy, fy + fh) if rot in (0, 180) else (fx, fx + fw)
+                            m.Add(lo <= math.floor(along + VENT_RADIUS)).OnlyEnforceIf(pick)
+                            m.Add(hi >= math.ceil(along - VENT_RADIUS)).OnlyEnforceIf(pick)
+                            m.Add(a0 * grid <= math.floor(across + VENT_RADIUS)).OnlyEnforceIf(pick)
+                            m.Add(a1 * grid >= math.ceil(across - VENT_RADIUS)).OnlyEnforceIf(pick)
+                        far = m.NewBoolVar("")
+                        m.Add(sum(picks) + far == p)
+                        objective.append(-VENT_PENALTY * far)
+                        far_from_vent.append((req.key, far))
                     if spec.plumbing:
                         for xx, yy, ww, hh in forbidden:
                             sides = [m.NewBoolVar("") for _ in range(4)]
@@ -520,6 +638,7 @@ def solve_room(
                             m.Add(pen == 0).OnlyEnforceIf(p.Not())
                             objective.append(-wgt * pen)
 
+                    centers[id(opt)] = (cx2, cy2)
                     value = REQUIRED_WEIGHT if req.required else req.weight
                     objective.append(value * p)
                     # предпочтения: первая альтернатива, комплект с пристройками, крупный размер
@@ -542,6 +661,54 @@ def solve_room(
 
     for key, opts in by_req.items():
         m.Add(sum(o.p for o in opts) <= 1)
+
+    def opts_of(typ):
+        return [o for o in options if o.spec.type == typ]
+
+    facing = list(FACING) + [
+        (c.subject, c.target, 1500, 5000, 500, 300)
+        for c in constraints
+        if c.rule == Rule.facing and c.target in CATALOG
+    ]
+    for a_typ, b_typ, dmin, dmax, shift, bonus in facing:
+        pairs = []
+        for a in opts_of(a_typ):
+            for b in opts_of(b_typ):
+                if b.rot != OPPOSITE[a.rot]:
+                    continue
+                (ax, ay), (bx, by) = centers[id(a)], centers[id(b)]
+                f = m.NewBoolVar("")
+                m.AddImplication(f, a.p)
+                m.AddImplication(f, b.p)
+                lo, hi, sh = (2 * math.ceil(v / grid) for v in (dmin, dmax, shift))
+                # поворот 0 — спинка у верхней стены, «смотрит» вниз (+y); 90 — влево; 270 — вправо
+                along, across = {0: (by - ay, bx - ax), 180: (ay - by, bx - ax),
+                                 90: (ax - bx, by - ay), 270: (bx - ax, by - ay)}[a.rot]
+                m.Add(along >= lo).OnlyEnforceIf(f)
+                m.Add(along <= hi).OnlyEnforceIf(f)
+                m.Add(across <= sh).OnlyEnforceIf(f)
+                m.Add(across >= -sh).OnlyEnforceIf(f)
+                pairs.append(f)
+        if pairs:
+            m.Add(sum(pairs) <= 1)
+            objective.append(bonus * sum(pairs))
+    for a_typ, b_typ, dist, bonus in CLOSE:
+        for a in opts_of(a_typ):
+            for b in opts_of(b_typ):
+                (ax, ay), (bx, by) = centers[id(a)], centers[id(b)]
+                f = m.NewBoolVar("")
+                m.AddImplication(f, a.p)
+                m.AddImplication(f, b.p)
+                dx = m.NewIntVar(-4 * (nx + ny), 4 * (nx + ny), "")
+                dy = m.NewIntVar(-4 * (nx + ny), 4 * (nx + ny), "")
+                m.Add(dx == ax - bx)
+                m.Add(dy == ay - by)
+                adx = m.NewIntVar(0, 4 * (nx + ny), "")
+                ady = m.NewIntVar(0, 4 * (nx + ny), "")
+                m.AddAbsEquality(adx, dx)
+                m.AddAbsEquality(ady, dy)
+                m.Add(adx + ady <= 2 * math.ceil(dist / grid)).OnlyEnforceIf(f)
+                objective.append(bonus * f)
     if options:
         m.AddNoOverlap2D(xs_iv, ys_iv)
         for key in by_req:
@@ -560,6 +727,11 @@ def solve_room(
     status = solver.Solve(m)
     res.status = solver.StatusName(status)
     res.seconds = time.perf_counter() - t0
+    if status == cp_model.UNKNOWN and floor_edges and time.perf_counter() - t0 < 2 * time_limit:
+        # опорные стены по свободному полу иногда делают тесный санузел слишком трудным
+        # для лимита времени — тогда пробуем прежние стены по контуру комнаты
+        return solve_room(plan, room_id, requests, constraints, fixed, grid, time_limit,
+                          seed, avoid, compact, floor_edges=False)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         res.unplaced = [r.key for r in requests if r.required]
         return res
@@ -586,6 +758,10 @@ def solve_room(
         res.items.extend(_split(room_id, o, cx, cy, full))
         placed_keys.add(o.req.key)
     res.unplaced = [r.key for r in requests if r.required and r.key not in placed_keys]
+    for key in sorted({k for k, v in far_from_vent if solver.Value(v)}):
+        res.notes.append(f"{key}: рядом с вентканалом места нет — гарнитур дальше {VENT_RADIUS} мм")
+    for key in sorted({k for k, v in at_window_vars if solver.Value(v)}):
+        res.notes.append(f"{key}: у глухих стен места нет — стоит у окна")
     return res
 
 

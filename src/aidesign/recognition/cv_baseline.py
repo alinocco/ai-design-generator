@@ -34,7 +34,8 @@ from shapely.ops import unary_union
 from ..geometry.core import rect_along
 from ..geometry.walls import _parts, polygons_to_segments
 from ..schemas import (
-    Opening, OpeningKind, Plan, PlanSource, Room, RoomType, Swing, Wall, WallPosition,
+    Fixture, FixtureKind, Opening, OpeningKind, Plan, PlanSource, Room, RoomType, Swing, Wall,
+    WallPosition,
 )
 
 NUM_RE = re.compile(r"^\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:м2|м²|m2)?\s*$")
@@ -365,6 +366,22 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     if cand:
         best = max(cand, key=lambda i: room_polys[i].area)
         rooms[best].type, rooms[best].confidence = RoomType.kitchen_living, 0.5
+
+    # варочная панель на плане → кухня и примерное место вентканала (для вытяжки)
+    from .symbols import find_hobs
+
+    for n, (hx, hy, _) in enumerate(find_hobs(img, t), 1):
+        at = (round(hx * k, 1), round(hy * k, 1))
+        host = next((r for r in rooms if room_polygon(r).buffer(300).contains(Point(at))), None)
+        # в помещении меньше 5 м² «плита» — это почти всегда ванна или раковина
+        if host is None or room_polygon(host).area < 5e6:
+            continue
+        plan.fixtures.append(Fixture(id=f"vent{n}", kind=FixtureKind.vent, at=at, inferred=True))
+        notes.append(f"{host.id}: найдена плита — кухня, вентканал рядом (угадан)")
+        if host.type == RoomType.other:
+            area = room_polygon(host).area / 1e6
+            host.type = RoomType.kitchen if area <= 14 else RoomType.kitchen_living
+            host.confidence = 0.6
     from ..geometry.room_types import infer_room_types
 
     infer_room_types(plan)  # грубая догадка по геометрии; позже — VLM
