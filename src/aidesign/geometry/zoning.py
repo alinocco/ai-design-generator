@@ -25,7 +25,7 @@ from shapely.geometry import Point, box
 from ..schemas import FixtureKind, OpeningKind, Plan, Room, RoomType
 from .core import opening_polygon, room_polygon
 
-KITCHEN_DEPTH = (2700, 3900)  # глубина кухонной зоны вдоль оси, мм
+KITCHEN_DEPTH = (3300, 4500)  # гарнитур 2,4–3,6 м с холодильником вдоль оси  # глубина кухонной зоны вдоль оси, мм
 LIVING_MIN = 3200  # гостиной нужно место под диван и ТВ напротив (1,8 м + мебель + отступ)
 DINING_HALF = 1200
 
@@ -33,6 +33,9 @@ DINING_HALF = 1200
 ZONE_OF = {
     "kitchen_run": "kitchen",
     "fridge": "kitchen",
+    "kitchen_corner": "kitchen",
+    "kitchen_island": "kitchen",
+    "bar_counter": "dining",
     "dining_table": "dining",
     "sofa": "living",
     "tv_stand": "living",
@@ -97,7 +100,7 @@ def room_zones(plan: Plan, room: Room) -> tuple[list[Zone], str]:
         t = (pos - lo) / extent
         if axis == axes[0] and 0.4 < t < 0.6:
             continue  # якорь посередине длинной стороны: пробуем делить поперёк
-        depth = min(max(0.4 * extent, KITCHEN_DEPTH[0]), KITCHEN_DEPTH[1])
+        depth = min(max(0.45 * extent, KITCHEN_DEPTH[0]), KITCHEN_DEPTH[1])
         if extent - depth < LIVING_MIN:
             continue
         if t <= 0.5:

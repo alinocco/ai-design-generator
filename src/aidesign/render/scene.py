@@ -45,6 +45,9 @@ def meshes(state, cut=True):
         if not cut and height > 2150:
             add(op.id, opening_polygon(state.plan, op), 2150, height - 2150, "#A7B2B4")
 
+    from ..geometry.kitchen import kitchen_parts
+
+    kparts = kitchen_parts(state.plan, state.layout)
     for item in state.layout.items:
         t = item.type
         w, d = item.w, item.d
@@ -88,16 +91,44 @@ def meshes(state, cut=True):
             for x in (45, w - 100):
                 for y in (45, d - 100):
                     block(x, y, 55, 55, 0, 700, DARK)
-        elif t in ("wardrobe", "hall_wardrobe", "bookcase", "kitchen_run"):
-            h = 865 if t == "kitchen_run" else 2050
+        elif t in ("kitchen_run", "kitchen_corner"):
+            kp = kparts.get(item.id)
+            h = 865
+            block(0, 0, w, d - 25, 0, h, OAK)
+            n = max(2, round(w / 600))
+            for j in range(n):
+                block(j * w / n + 4, d - 25, w / n - 8, 25, 40, h - 40, "#DBBE9A")
+            block(0, 0, w, d, h, 40, WHITE)  # столешница
+            for mod in kp.modules if kp else []:
+                if mod.kind == "hob":
+                    block(mod.u0 + 30, 70, mod.u1 - mod.u0 - 60, 470, h + 40, 8, DARK)
+                elif mod.kind == "sink":
+                    block(mod.u0 + 50, 90, mod.u1 - mod.u0 - 100, 400, h + 40, 6, "#A1B8BB")
+                    block(mod.u0 + (mod.u1 - mod.u0) / 2 - 20, 30, 40, 40, h + 40, 260, "#C9CED1")
+            for u0, u1 in kp.upper if kp else []:
+                # верхние шкафы: 1450–2150 мм, глубина 330
+                block(u0 + 2, 0, u1 - u0 - 4, 330, 1450, 700, "#E6D2B5")
+            if kp and kp.hood:
+                u0, u1 = kp.hood
+                block(u0 + 20, 0, u1 - u0 - 40, 480, 1600, 90, "#B9C0C4")  # вытяжка
+                block((u0 + u1) / 2 - 130, 0, 260, 260, 1690, 460, "#B9C0C4")  # короб
+        elif t == "bar_counter":
+            block(0, 0, w, d, 1050, 40, WHITE)  # столешница на высоте барной стойки
+            block(40, d / 2 - 30, w - 80, 60, 0, 1050, OAK)
+            for x in [w / 4, 3 * w / 4] if w > 1000 else [w / 2]:  # барные стулья
+                for side in (-1, 1):
+                    cy = d / 2 + side * (d / 2 + 260)
+                    block(x - 170, cy - 170, 340, 340, 720, 50, SAGE)
+                    block(x - 25, cy - 25, 50, 50, 0, 720, DARK)
+        elif t == "kitchen_island":
+            block(0, 0, w, d, 0, 865, OAK)
+            block(-20, -20, w + 40, d + 40, 865, 40, WHITE)
+        elif t in ("wardrobe", "hall_wardrobe", "bookcase"):
+            h = 2050
             block(0, 0, w, d - 25, 0, h, OAK)
             n = max(2, round(w / 550))
             for j in range(n):
                 block(j * w / n + 4, d - 25, w / n - 8, 25, 40, h - 40, "#DBBE9A")
-            if t == "kitchen_run":
-                block(0, 0, w, d, h, 50, WHITE)
-                block(90, 60, 480, 425, h + 50, 10, DARK)
-                block(w - 620, 60, 510, 420, h + 50, 10, "#A1B8BB")
         elif t == "tv_stand":
             # тумба и телевизор на стене над ней, экраном к дивану
             # (поворот 0 — спинка у стены, «смотрит» в комнату, как и диван)

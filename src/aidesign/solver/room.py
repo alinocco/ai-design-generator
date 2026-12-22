@@ -79,6 +79,11 @@ VENT_RADIUS = 1000
 VENT_PENALTY = 3000
 ZONE_PENALTY = 900  # предмет вне своей зоны кухни-гостиной: дороже бонуса «диван напротив ТВ»
 ZONE_GAP = 600  # гостиная мебель не ближе к границе кухонной зоны
+FROM_WALL = {"kitchen_run"}  # должны начинаться от стены (торец в угол)
+FROM_WALL_BONUS = 600
+KITCHEN_EXTRAS = {"kitchen_corner", "bar_counter", "kitchen_island", "fridge"}
+NO_FRIDGE_PENALTY = 2000  # гарнитур без холодильника — только если с ним совсем не встаёт
+WORKTOP_BONUS = 30  # за каждые 100 мм длины гарнитура и угловой секции: больше рабочих поверхностей
 WINDOW_PENALTY = 1500
 # Допуск спинки от опорной стены. Опорные стены берутся по свободному полу, поэтому
 # допуск не нужен; 100 мм сужали проход к унитазу в тесных санузлах ResPlan.
@@ -89,7 +94,7 @@ NOT_BY_WINDOW = {"wardrobe", "hall_wardrobe", "bookcase", "fridge", "bed_double"
 # Пары «лицом друг к другу»: диван напротив ТВ, на расстоянии 1,8–4,5 м, со сдвигом до 0,4 м.
 FACING = [("sofa", "tv_stand", 1800, 4500, 400, 400)]  # (кто, на что, мин, макс, сдвиг, бонус)
 # Пары «рядом»: обеденный стол у гарнитура в кухне-гостиной (L1 между центрами).
-CLOSE = [("dining_table", "kitchen_run", 2600, 120)]  # (кто, к чему, макс. мм, бонус)
+CLOSE = [("dining_table", "kitchen_run", 2600, 120), ("fridge", "kitchen_run", 1800, 300)]  # (кто, к чему, макс. мм, бонус)
 OPPOSITE = {0: 180, 180: 0, 90: 270, 270: 90}
 
 
@@ -254,6 +259,48 @@ def _cut_windows(edges, plan: Plan, room: Polygon, margin: float = 150.0):
     return out
 
 
+def _corner_joint(run, leg):
+    """Варианты стыка угловой секции с торцом гарнитура: списки равенств (в клетках).
+
+    Угол принадлежит секции: гарнитур начинается сразу за её глубиной.
+    Поворот 0 — спинка у верхней стены, 90 — у правой, 180 — у нижней, 270 — у левой.
+    """
+    fx, fy, (fw, fh) = run.x, run.y, run.ext
+    lx, ly, (lw, lh) = leg.x, leg.y, leg.ext
+    r, q = run.rot, leg.rot
+    out = []
+    if r in (0, 180):
+        top = (ly, fy) if r == 0 else (ly + lh, fy + fh)  # секция у той же стены, что гарнитур
+        if q == 270:
+            out.append([top, (lx + lw, fx)])
+        if q == 90:
+            out.append([top, (lx, fx + fw)])
+    else:
+        side = (lx + lw, fx + fw) if r == 90 else (lx, fx)
+        if q == 0:
+            out.append([side, (ly + lh, fy)])
+        if q == 180:
+            out.append([side, (ly, fy + fh)])
+    return out
+
+
+def _bar_joint(run, bar):
+    """Барная стойка от стены сразу за торцом гарнитура, поперёк — в комнату.
+
+    Поперёк из самого торца нельзя: там зона обслуживания гарнитура.
+    """
+    fx, fy, (fw, fh) = run.x, run.y, run.ext
+    bx, by, (bw, bh) = bar.x, bar.y, bar.ext
+    r, vertical = run.rot, bar.rot in (90, 270)
+    if r in (0, 180) and vertical:
+        wall = (by, fy) if r == 0 else (by + bh, fy + fh)
+        return [[wall, (bx + bw, fx)], [wall, (bx, fx + fw)]]
+    if r in (90, 270) and not vertical:
+        wall = (bx + bw, fx + fw) if r == 90 else (bx, fx)
+        return [[wall, (by + bh, fy)], [wall, (by, fy + fh)]]
+    return []
+
+
 def solve_room(
     plan: Plan,
     room_id: str,
@@ -266,6 +313,7 @@ def solve_room(
     avoid: list[Item] | None = None,
     compact: bool = False,
     floor_edges: bool = True,
+    lite: bool = False,
 ) -> RoomResult:
     """avoid — прежние положения предметов, которые пользователь просил переставить:
     предмет того же типа не может снова накрыть центр старого места."""
@@ -360,6 +408,9 @@ def solve_room(
     zones, zones_why = room_zones(plan, plan.room(room_id))
     zone_by_kind = {z.kind: z for z in zones}
     off_zone: list = []
+    flush: list = []  # (тип, «у этой стены», координата начала, начало отрезка, конец)
+    flush_vars: list = []
+    fridge_opts: list = []  # варианты «холодильник есть»: пристроенный к гарнитуру или отдельный
 
     lower = [
         room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")
@@ -412,6 +463,8 @@ def solve_room(
                     (size, rank + (len(spec.sizes) if attach else 0), (), size)
                 )
             for size, rank, att, own in variants:
+                if lite and alt == "kitchen_run" and own[0] > 3000:
+                    continue  # облегчённый режим для огромных комнат: модель как раньше
                 for rot in (0, 90, 180, 270):
                     fw_mm, fh_mm = _footprint_mm(size, rot)
                     fw, fh = math.ceil(fw_mm / grid), math.ceil(fh_mm / grid)
@@ -512,6 +565,8 @@ def solve_room(
                                     ).OnlyEnforceIf(bvar)
                                 m.Add(fx >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fx <= hi).OnlyEnforceIf(bvar)
+                                if alt in FROM_WALL and not lite:
+                                    flush.append((alt, bvar, fx, lo, hi))
                             else:
                                 lo, hi = math.ceil(a / grid), math.floor(b / grid) - fh
                                 if hi < lo:
@@ -527,6 +582,8 @@ def solve_room(
                                     ).OnlyEnforceIf(bvar)
                                 m.Add(fy >= lo).OnlyEnforceIf(bvar)
                                 m.Add(fy <= hi).OnlyEnforceIf(bvar)
+                                if alt in FROM_WALL and not lite:
+                                    flush.append((alt, bvar, fy, lo, hi))
                             bs.append(bvar)
                             if at_window:
                                 objective.append(-WINDOW_PENALTY * bvar)
@@ -672,6 +729,10 @@ def solve_room(
                     centers[id(opt)] = (cx2, cy2)
                     value = REQUIRED_WEIGHT if req.required else req.weight
                     objective.append(value * p)
+                    if alt in ("kitchen_run", "kitchen_corner"):
+                        objective.append(WORKTOP_BONUS * (own[0] // 100) * p)
+                    if alt == "kitchen_run" and att:
+                        fridge_opts.append(p)  # холодильник пристроен к гарнитуру
                     # предпочтения: первая альтернатива, комплект с пристройками, крупный размер
                     if compact:
                         # Меньшие габариты оставляют пространство для маршрута.
@@ -723,6 +784,37 @@ def solve_room(
         if pairs:
             m.Add(sum(pairs) <= 1)
             objective.append(bonus * sum(pairs))
+    # гарнитур начинается от стены: торец упирается в угол отрезка стены
+    for _alt, bvar, coord, lo, hi in flush:
+        f = m.NewBoolVar("")
+        m.AddImplication(f, bvar)
+        s_, e_ = m.NewBoolVar(""), m.NewBoolVar("")
+        m.Add(coord == lo).OnlyEnforceIf(s_)
+        m.Add(coord == hi).OnlyEnforceIf(e_)
+        m.AddBoolOr([s_, e_]).OnlyEnforceIf(f)
+        objective.append(FROM_WALL_BONUS * f)
+        flush_vars.append(f)
+    # холодильник один: пристроенный к гарнитуру или отдельный рядом (если у торца не помещается)
+    if opts_of("kitchen_run"):
+        has = fridge_opts + [o.p for o in opts_of("fridge")]
+        m.Add(sum(has) <= 1)
+        objective.append(NO_FRIDGE_PENALTY * sum(has))
+    # угловая секция и барная стойка — только в сцепке с торцом гарнитура
+    for typ, joint in (("kitchen_corner", _corner_joint), ("bar_counter", _bar_joint)):
+        for o in opts_of(typ):
+            js = []
+            for run in opts_of("kitchen_run"):
+                for conj in joint(run, o):
+                    b = m.NewBoolVar("")
+                    m.AddImplication(b, run.p)
+                    m.AddImplication(b, o.p)
+                    for lhs, rhs in conj:
+                        m.Add(lhs == rhs).OnlyEnforceIf(b)
+                    js.append(b)
+            if js:
+                m.AddBoolOr(js).OnlyEnforceIf(o.p)
+            else:
+                m.Add(o.p == 0)
     for a_typ, b_typ, dist, bonus in CLOSE:
         for a in opts_of(a_typ):
             for b in opts_of(b_typ):
@@ -758,6 +850,17 @@ def solve_room(
     status = solver.Solve(m)
     res.status = solver.StatusName(status)
     res.seconds = time.perf_counter() - t0
+    extras = [r for r in requests if r.key in KITCHEN_EXTRAS and not r.required]
+    missing_required = status in (cp_model.OPTIMAL, cp_model.FEASIBLE) and any(
+        r.required and not any(solver.Value(o.p) for o in by_req.get(r.key, [])) for r in requests)
+    if extras and (status == cp_model.UNKNOWN or missing_required):
+        # большая кухня-гостиная с углом, стойкой и островом может не решиться за лимит —
+        # сначала гарантируем основное, дополнения отбрасываем
+        res2 = solve_room(plan, room_id, [r for r in requests if r not in extras], constraints,
+                          fixed, grid, time_limit, seed, avoid, compact, floor_edges,
+                          lite=status == cp_model.UNKNOWN)
+        res2.notes.append("без углового гарнитура, стойки и острова: не успели подобрать за лимит")
+        return res2
     if status == cp_model.UNKNOWN and floor_edges and time.perf_counter() - t0 < 2 * time_limit:
         # опорные стены по свободному полу иногда делают тесный санузел слишком трудным
         # для лимита времени — тогда пробуем прежние стены по контуру комнаты

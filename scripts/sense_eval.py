@@ -19,6 +19,8 @@ import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from shapely.ops import unary_union
+
 TALL = {"wardrobe", "hall_wardrobe", "bookcase", "fridge", "bed_double", "bed_single"}
 LIVING = {"sofa", "tv_stand", "armchair"}
 OPP = {0: 180, 180: 0, 90: 270, 270: 90}
@@ -84,6 +86,41 @@ def evaluate(path: str, time_limit: float = 3.0) -> dict:
                 run_vent_n += 1
                 run_vent += min(max(max(rb[0] - x, 0, x - rb[2]), max(rb[1] - y, 0, y - rb[3]))
                                 for x, y in vents) <= 1050
+    # кухни: начинка, рабочие поверхности, от стены, угол/стойка/остров
+    from shapely import affinity
+    from shapely.geometry import LineString, Point as P
+
+    from aidesign.geometry.core import walls_geometry
+    from aidesign.geometry.kitchen import kitchen_parts
+
+    kp = kitchen_parts(plan, res.layout)
+    walls = walls_geometry(plan)
+    kitchens = worktop_ok = hob_vent = hob_vent_n = from_wall = corners = bars = islands = 0
+    for it in items:
+        corners += it.type == "kitchen_corner"
+        bars += it.type == "bar_counter"
+        islands += it.type == "kitchen_island"
+        if it.type != "kitchen_run" or it.id not in kp:
+            continue
+        kitchens += 1
+        parts = kp[it.id]
+        extra = sum(kp[c.id].worktop() for c in items if c.room == it.room and c.type == "kitchen_corner" and c.id in kp)
+        mods = {m.kind: m for m in parts.modules}
+        worktop_ok += "sink" in mods and "hob" in mods and parts.worktop() + extra >= 900
+
+        def world(u, v, it=it):
+            q = affinity.rotate(P(u, v), it.rotation, origin=(it.w / 2, it.d / 2))
+            return q.x + it.x - it.w / 2, q.y + it.y - it.d / 2
+        if vents and "hob" in mods:
+            hob_vent_n += 1
+            hx, hy = world((mods["hob"].u0 + mods["hob"].u1) / 2, 300)
+            hob_vent += min(max(abs(hx - x), abs(hy - y)) for x, y in vents) <= 1100
+        # торец комплекта (с холодильником и углом) у стены
+        group = [g for g in items if g.room == it.room and g.type in ("kitchen_run", "fridge", "kitchen_corner")]
+        gp = unary_union([item_polygon(g) for g in group])
+        ends = [LineString([world(0, 50), world(0, it.d - 50)]), LineString([world(it.w, 50), world(it.w, it.d - 50)])]
+        from_wall += len(group) > 1 or any(e.distance(walls) <= 150 for e in ends)
+        _ = gp
     by_window = 0
     for it in items:
         if it.type in TALL:
@@ -112,6 +149,14 @@ def evaluate(path: str, time_limit: float = 3.0) -> dict:
         "kitchens_with_vent": run_vent_n,
         "run_at_vent": run_vent,
         "tall_at_window": by_window,
+        "kitchens": kitchens,
+        "worktop_ok": worktop_ok,
+        "hob_at_vent": hob_vent,
+        "hob_vent_n": hob_vent_n,
+        "kitchen_from_wall": from_wall,
+        "kitchen_corners": corners,
+        "bar_counters": bars,
+        "islands": islands,
     }
 
 
@@ -126,6 +171,12 @@ SUMMARY = [
     ("table_far_from_kitchen", "dining_tables", "обеденный стол дальше 2 м от гарнитура"),
     ("run_at_vent", "kitchens_with_vent", "гарнитур у вентканала"),
     ("tall_at_window", None, "высоких предметов у окна"),
+    ("worktop_ok", "kitchens", "кухонь с мойкой, плитой и рабочей поверхностью ≥ 0,9 м"),
+    ("hob_at_vent", "hob_vent_n", "плита у вентканала"),
+    ("kitchen_from_wall", "kitchens", "гарнитур начинается от стены"),
+    ("kitchen_corners", None, "угловых гарнитуров"),
+    ("bar_counters", None, "барных стоек"),
+    ("islands", None, "островов"),
 ]
 
 

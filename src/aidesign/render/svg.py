@@ -10,7 +10,8 @@ from html import escape
 from ..catalog import CATALOG
 
 SHORT = {"bed_double":"Кровать", "bed_single":"Кровать","nightstand":"Тумба",
-         "kitchen_run":"Гарнитур","hall_wardrobe":"Шкаф","washer":"СМ",
+         "kitchen_run":"Гарнитур","kitchen_corner":"Угол","bar_counter":"Стойка",
+         "kitchen_island":"Остров","hall_wardrobe":"Шкаф","washer":"СМ",
          "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол."}
 
 from shapely.geometry import LineString
@@ -155,6 +156,41 @@ def render_plan(
             fs = min(font*.92, max(it.w,it.d)/(len(label)*.69+1), min(it.w,it.d)*.45)
             o.append(f"<text transform='rotate({angle} {c.x:.0f} {c.y:.0f})' x='{c.x:.0f}' y='{c.y + fs * 0.3:.0f}' font-size='{fs:.0f}' "
                      f"fill='{MUTE}' text-anchor='middle'>{escape(label)}</text>")
+
+    if layout:
+        # начинка гарнитура: плита — четыре конфорки, мойка — чаша, верхние шкафы — пунктир
+        from shapely import affinity
+
+        from ..geometry.kitchen import kitchen_parts
+
+        kp_all = kitchen_parts(plan, layout)
+        for it in layout.items:
+            kp = kp_all.get(it.id)
+            if kp is None:
+                continue
+
+            def W(u, v, it=it):
+                q = affinity.rotate(SPoint(u, v), it.rotation, origin=(it.w / 2, it.d / 2))
+                return q.x + it.x - it.w / 2, q.y + it.y - it.d / 2
+
+            for mod in kp.modules:
+                cu = (mod.u0 + mod.u1) / 2
+                if mod.kind == "hob":
+                    for du in (-130, 130):
+                        for dv in (180, 420):
+                            x, y = W(cu + du, dv)
+                            o.append(f"<circle cx='{x:.0f}' cy='{y:.0f}' r='85' fill='none' stroke='{INK}' "
+                                     f"stroke-width='{sw * 1.5:.1f}'/>")
+                elif mod.kind == "sink":
+                    pts = [W(mod.u0 + 70, 90), W(mod.u1 - 70, 90), W(mod.u1 - 70, 500), W(mod.u0 + 70, 500)]
+                    o.append("<path d='M" + " L".join(f"{x:.0f} {y:.0f}" for x, y in pts) + f" Z' fill='#E6EEF0' "
+                             f"stroke='{INK}' stroke-width='{sw * 1.5:.1f}'/>")
+                    x, y = W(cu, 300)
+                    o.append(f"<circle cx='{x:.0f}' cy='{y:.0f}' r='30' fill='{INK}'/>")
+            for u0, u1 in kp.upper:
+                (ax, ay), (bx, by) = W(u0, 330), W(u1, 330)
+                o.append(f"<line x1='{ax:.0f}' y1='{ay:.0f}' x2='{bx:.0f}' y2='{by:.0f}' stroke='{MUTE}' "
+                         f"stroke-width='{sw * 1.5:.1f}' stroke-dasharray='{sw * 8:.0f} {sw * 5:.0f}'/>")
 
     for f in plan.fixtures:
         color = ACCENT if f.kind.value.endswith("riser") else MUTE
