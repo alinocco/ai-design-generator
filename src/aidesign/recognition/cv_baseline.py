@@ -180,8 +180,31 @@ def find_gaps(segs, walls_geom, t: float) -> list[_Gap]:
     return uniq
 
 
-def classify_gap(gray_thin: np.ndarray, g: _Gap, exterior: bool):
-    """Тип проёма по тонким линиям вокруг: дуга двери, рама окна или пусто."""
+def _contour_gaps(boundary, walls_px, gaps, segs, t: float) -> list[_Gap]:
+    """Участки контура квартиры, не закрытые стеной и не занятые уже найденными проёмами."""
+    covered = unary_union([walls_px.buffer(t * 0.6)]
+                          + [rect_along(g.a, g.b, g.t).buffer(t) for g in gaps])
+    rest = boundary.difference(covered)
+    ext = [th for a, b, th in segs if boundary.distance(Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) < th]
+    th = float(np.median(ext)) if ext else t
+    out: list[_Gap] = []
+    for piece in getattr(rest, "geoms", [rest]):
+        if piece.is_empty or piece.length < 2.5 * t:
+            continue
+        a, b = piece.coords[0], piece.coords[-1]
+        # кусок должен быть почти прямым: изломанный — это обход угла, а не окно
+        if math.dist(a, b) < 0.9 * piece.length:
+            continue
+        out.append(_Gap(a=a, b=b, t=th))
+    return out
+
+
+def classify_gap(gray_thin: np.ndarray, g: _Gap, exterior: bool, outer: Polygon | None = None):
+    """Тип проёма по тонким линиям вокруг: дуга двери, рама окна или пусто.
+
+    outer — контур квартиры, для проёмов, найденных на контуре: дуга снаружи — вход,
+    дуга внутри — балконная дверь (для типа комнаты это окно), без дуги — окно.
+    """
     h, w = gray_thin.shape
     L = math.dist(g.a, g.b)
     ux, uy = (g.b[0] - g.a[0]) / L, (g.b[1] - g.a[1]) / L
@@ -210,13 +233,42 @@ def classify_gap(gray_thin: np.ndarray, g: _Gap, exterior: bool):
             (g.b[0] + ox * (half + L), g.b[1] + oy * (half + L)),
             (g.a[0] + ox * (half + L), g.a[1] + oy * (half + L)),
         ])
-        side[s] = ink(quad)
+        side[s] = (*ink(quad), quad)
     inside_gap, _ = ink(rect_along(g.a, g.b, g.t * 0.9))
+    if outer is not None:
+        # дугу ищем только снаружи: внутри у входа часто рисуют другие двери.
+        # Плотность линий тут не годится — у окон снаружи нарисован балкон, — поэтому
+        # проверяем саму четверть окружности радиусом в ширину проёма от каждой петли
+        s_out = next((s for s in side if not outer.contains(side[s][2].centroid)), None)
+        if s_out is not None:
+            near = cv2.dilate(gray_thin, np.ones((7, 7), np.uint8))
+            ox, oy = nx * s_out, ny * s_out
+            # проём на контуре короче двери на зазор у стены (0.6 t с каждой стороны):
+            # пробуем петлю и в конце проёма, и у самой стены
+            cands = []
+            for hinge, (px, py), (qx, qy) in (("a", g.a, g.b), ("b", g.b, g.a)):
+                dx, dy = (qx - px) / L, (qy - py) / L
+                for e1 in (0.0, 0.3 * g.t, 0.6 * g.t):
+                    for e2 in (0.0, 0.3 * g.t, 0.6 * g.t):
+                        cands.append((hinge, px - dx * e1, py - dy * e1, dx, dy, L + e1 + e2))
+            for hinge, px, py, dx, dy, R in cands:
+                hit = 0
+                for k in range(1, 19):
+                    th = math.radians(5 * k)
+                    x = px + R * (math.cos(th) * dx + math.sin(th) * ox) + ox * half
+                    y = py + R * (math.cos(th) * dy + math.sin(th) * oy) + oy * half
+                    xi, yi = int(round(x)), int(round(y))
+                    hit += 0 <= xi < w and 0 <= yi < h and near[yi, xi] > 0
+                if hit >= 13:
+                    left = (g.b[1] - g.a[1], g.a[0] - g.b[0])
+                    is_left = (left[0] * ox + left[1] * oy) > 0
+                    return OpeningKind.entrance, Swing(hinge=hinge, side="left" if is_left else "right")
+        return OpeningKind.window, None
 
     if exterior and inside_gap > 0.04:
         return OpeningKind.window, None  # рама окна нарисована прямо в проёме
     best = max(side, key=lambda s: side[s][0])
-    density, centroid = side[best]
+    density, centroid, _ = side[best]
     if density > 0.02 and centroid is not None:
         # центроид четверти круга смещён к петле
         hinge = "a" if centroid.distance(Point(g.a)) < centroid.distance(Point(g.b)) else "b"
@@ -329,6 +381,16 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
         counters[kind.value] = counters.get(kind.value, 0) + 1
         openings.append(Opening(id=f"{kind.value}{counters[kind.value]}", kind=kind,
                                 a=pt(g.a), b=pt(g.b), swing=swing, confidence=0.7))
+    # окна между простенками: на контуре квартиры участок без стены — это остекление
+    # (или вход, если рядом дуга двери). Поиск «от торца до торца» такие окна пропускает,
+    # когда наружная стена нарисована отдельными короткими простенками
+    for g in _contour_gaps(boundary, walls_px, gaps, segs, t):
+        kind, swing = classify_gap(thin, g, True, outer)
+        if kind == OpeningKind.entrance and any(o.kind == OpeningKind.entrance for o in openings):
+            kind, swing = OpeningKind.window, None
+        counters[kind.value] = counters.get(kind.value, 0) + 1
+        openings.append(Opening(id=f"{kind.value}{counters[kind.value]}", kind=kind,
+                                a=pt(g.a), b=pt(g.b), swing=swing, confidence=0.5))
     if not any(o.kind == OpeningKind.entrance for o in openings):
         notes.append("входная дверь не найдена")
 
