@@ -62,3 +62,30 @@ def test_glazing_between_piers_and_not_furniture():
     g = find_glazing(thin, walls, t=20)
     assert not g.is_empty
     assert g.bounds[1] >= 200 and g.bounds[0] <= 110 and g.bounds[2] >= 490
+
+
+def test_balcony_label_with_coefficient():
+    from aidesign.recognition.cv_baseline import NUM_RE
+
+    m = NUM_RE.match("3.3(1)")
+    assert m and m.group(1) == "3.3" and m.group(2) == "(1)"
+    m = NUM_RE.match("12,5")
+    assert m and m.group(1) == "12,5" and m.group(2) is None
+    assert NUM_RE.match("4") and not NUM_RE.match("Кухня")
+
+
+def test_lone_digit_matched_by_template_from_same_plan():
+    import numpy as np
+    import pytest
+
+    cv2 = pytest.importorskip("cv2")
+    from aidesign.recognition.cv_baseline import _lone_digits
+
+    img = np.full((200, 400, 3), 255, np.uint8)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cv2.putText(img, "4.1", (40, 60), font, 0.7, (30, 30, 30), 2, cv2.LINE_AA)
+    cv2.putText(img, "4", (300, 150), font, 0.7, (30, 30, 30), 2, cv2.LINE_AA)
+    # рамка «прочитанной» подписи 4.1, как её отдаёт OCR
+    read = [([[38, 42], [82, 42], [82, 64], [38, 64]], "4.1")]
+    found = _lone_digits(img, read)
+    assert len(found) == 1 and found[0][2] == 4.0 and abs(found[0][0] - 306) < 10
