@@ -180,7 +180,71 @@ def find_gaps(segs, walls_geom, t: float) -> list[_Gap]:
     return uniq
 
 
-def _contour_gaps(boundary, walls_px, gaps, segs, t: float) -> list[_Gap]:
+def find_glazing(thin: np.ndarray, walls_px, t: float):
+    """Остекление: длинные пары параллельных тонких линий (4–16 px между ними).
+
+    Одиночная линия (край плиты, контур балкона) не считается: стеклопакет в чертеже всегда
+    двойной. Полоса должна упираться в стены обоими концами и не идти вдоль стены — так
+    отсекаются кровати, ванны и шкафы, тоже нарисованные двойными линиями.
+    Возвращает полигоны полос остекления в пикселях.
+    """
+    L = max(int(4 * t), 20)
+    bands = []  # по направлению отдельно: иначе угловое остекление без простенка сливается
+    for horiz in (True, False):
+        k = np.ones((1, L) if horiz else (L, 1), np.uint8)
+        lines = cv2.morphologyEx(thin, cv2.MORPH_OPEN, k)
+        if not lines.any():
+            continue
+        pair = np.zeros_like(lines)
+        for d in range(4, 17):
+            shifted = np.zeros_like(lines)
+            if horiz:
+                shifted[:-d] = lines[d:]
+            else:
+                shifted[:, :-d] = lines[:, d:]
+            pair |= lines & shifted
+        # закрашиваем полосу между линиями пары
+        band = cv2.dilate(pair, np.ones((17, 1) if horiz else (1, 17), np.uint8), anchor=(0, 0))
+        band = cv2.morphologyEx(band, cv2.MORPH_OPEN, k)
+        bands += mask_to_polygons(band, simplify_px=1.0)
+    near = walls_px.buffer(t * 0.75)
+    cand = []  # (полоса, два торца)
+    for p in bands:
+        if p.area < 2 * t * t:
+            continue
+        rect = p.minimum_rotated_rectangle
+        xs, ys = rect.exterior.coords.xy
+        e = [((xs[i] + xs[i + 1]) / 2, (ys[i] + ys[i + 1]) / 2,
+              math.dist((xs[i], ys[i]), (xs[i + 1], ys[i + 1]))) for i in range(4)]
+        ends = [Point(x, y) for x, y, _ in sorted(e, key=lambda v: v[2])[:2]]
+        length = max(v[2] for v in e)
+        if length < 3 * t or p.intersection(near).area > 0.5 * p.area:
+            continue
+        cand.append((p, ends))
+    # угловое остекление — цепочка полос: торец может упираться в стену или в соседнюю
+    # полосу; полоса держится, пока оба её торца на что-то опираются
+    keep = list(range(len(cand)))
+    changed = True
+    while changed:
+        changed = False
+        for i in list(keep):
+            others = [cand[j][0].buffer(t) for j in keep if j != i]
+            if not all(near.contains(q) or any(o.contains(q) for o in others) for q in cand[i][1]):
+                keep.remove(i)
+                changed = True
+    # замкнутая рамка (кровать, ковёр) тоже «опирается сама на себя»: цепочка остекления
+    # должна стоять на стенах хотя бы двумя торцами
+    groups: list[list[int]] = []
+    for i in keep:
+        hit = [gr for gr in groups if any(cand[i][0].buffer(t).intersects(cand[j][0]) for j in gr)]
+        merged = [i] + [j for gr in hit for j in gr]
+        groups = [gr for gr in groups if gr not in hit] + [merged]
+    keep = [cand[i][0] for gr in groups
+            if sum(near.contains(q) for i in gr for q in cand[i][1]) >= 2 for i in gr]
+    return unary_union(keep) if keep else Polygon()
+
+
+def _contour_gaps(boundary, walls_px, gaps, segs, t: float, outer=None) -> list[_Gap]:
     """Участки контура квартиры, не закрытые стеной и не занятые уже найденными проёмами."""
     covered = unary_union([walls_px.buffer(t * 0.6)]
                           + [rect_along(g.a, g.b, g.t).buffer(t) for g in gaps])
@@ -191,11 +255,36 @@ def _contour_gaps(boundary, walls_px, gaps, segs, t: float) -> list[_Gap]:
     for piece in getattr(rest, "geoms", [rest]):
         if piece.is_empty or piece.length < 2.5 * t:
             continue
-        a, b = piece.coords[0], piece.coords[-1]
-        # кусок должен быть почти прямым: изломанный — это обход угла, а не окно
-        if math.dist(a, b) < 0.9 * piece.length:
-            continue
-        out.append(_Gap(a=a, b=b, t=th))
+        # режем по изломам: угловое остекление — два окна, по одному на каждую сторону
+        pts = list(piece.coords)
+        runs, cur = [], [pts[0]]
+        for i in range(1, len(pts)):
+            cur.append(pts[i])
+            if i + 1 < len(pts):
+                d1 = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+                d2 = (pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+                n1, n2 = math.hypot(*d1), math.hypot(*d2)
+                if n1 and n2 and (d1[0] * d2[0] + d1[1] * d2[1]) / (n1 * n2) < math.cos(math.radians(25)):
+                    runs.append(cur)
+                    cur = [pts[i]]
+        runs.append(cur)
+        for run in runs:
+            a, b = run[0], run[-1]
+            length = sum(math.dist(run[j], run[j + 1]) for j in range(len(run) - 1))
+            # кусок должен быть почти прямым и не коротким
+            if length < 2.5 * t or math.dist(a, b) < 0.9 * length:
+                continue
+            if outer is not None:
+                # контур идёт по наружной кромке; окно ставим на середину стены, иначе
+                # за остеклением комната (её граница — внутренняя линия стекла) окна не касается
+                L = math.dist(a, b)
+                nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+                mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if not outer.contains(Point(mid[0] + nx * th, mid[1] + ny * th)):
+                    nx, ny = -nx, -ny
+                a = (a[0] + nx * th / 2, a[1] + ny * th / 2)
+                b = (b[0] + nx * th / 2, b[1] + ny * th / 2)
+            out.append(_Gap(a=a, b=b, t=th))
     return out
 
 
@@ -329,12 +418,20 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     closed = unary_union([walls_px] + [rect_along(g.a, g.b, g.t) for g in gaps])
     # контур квартиры: «заливаем» стены вместе с длинными окнами и балконными дверями,
     # которые не закрылись как проёмы, — морфологическим закрытием радиусом R
+    # панорамное остекление в пол рисуют двойной тонкой линией без стены; если пролёт шире 2R,
+    # закрытие его не перекрывает и контур срезает комнату по торцам простенков
+    # Только для контура: в деление на комнаты остекление не идёт
+    glazing = find_glazing(thin, walls_px, t)
+    shell = unary_union([closed, glazing]) if not glazing.is_empty else closed
     R = 10 * t
-    hull = closed.buffer(R, join_style=2).buffer(-R, join_style=2)
+    # контур без остекления: окно комнаты на застеклённую лоджию для типа комнаты — всё равно окно
+    hull0 = closed.buffer(R, join_style=2).buffer(-R, join_style=2)
+    boundary0 = unary_union([Polygon(p.exterior) for p in _parts(hull0)]).boundary
+    hull = shell.buffer(R, join_style=2).buffer(-R, join_style=2)
     footprint = unary_union([Polygon(p.exterior) for p in _parts(hull)])
     outer = max(_parts(footprint), key=lambda p: p.area)
     outer = outer.intersection(Polygon(max(_parts(unary_union(
-        [Polygon(p.exterior) for p in _parts(closed)] + [outer.buffer(-t)])), key=lambda p: p.area).exterior))
+        [Polygon(p.exterior) for p in _parts(shell)] + [outer.buffer(-t)])), key=lambda p: p.area).exterior))
     boundary = outer.exterior
 
     labels = read_area_labels(img) if use_ocr else []
@@ -367,7 +464,7 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     walls: list[Wall] = []
     for i, (a, b, th) in enumerate(segs, 1):
         mid = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-        ext = boundary.distance(mid) < th
+        ext = min(boundary.distance(mid), boundary0.distance(mid)) < th
         walls.append(Wall(id=f"w{i}", a=pt(a), b=pt(b), thickness=round(th * k, 1),
                           position=WallPosition.exterior if ext else WallPosition.interior,
                           confidence=0.8))
@@ -376,21 +473,40 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     counters: dict[str, int] = {}
     for g in gaps:
         mid = Point((g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2)
-        ext = boundary.distance(mid) < g.t
+        ext = min(boundary.distance(mid), boundary0.distance(mid)) < g.t
         kind, swing = classify_gap(thin, g, ext)
+        # проём на стеклопакете — окно, даже если контур ушёл дальше, к краю плиты,
+        # и линии балкона рядом похожи на дугу двери
+        if not glazing.is_empty:
+            r_ = rect_along(g.a, g.b, g.t)
+            if r_.intersection(glazing).area > 0.3 * r_.area:
+                kind, swing = OpeningKind.window, None
         counters[kind.value] = counters.get(kind.value, 0) + 1
         openings.append(Opening(id=f"{kind.value}{counters[kind.value]}", kind=kind,
                                 a=pt(g.a), b=pt(g.b), swing=swing, confidence=0.7))
     # окна между простенками: на контуре квартиры участок без стены — это остекление
     # (или вход, если рядом дуга двери). Поиск «от торца до торца» такие окна пропускает,
     # когда наружная стена нарисована отдельными короткими простенками
-    for g in _contour_gaps(boundary, walls_px, gaps, segs, t):
+    for g in _contour_gaps(boundary, walls_px, gaps, segs, t, outer):
         kind, swing = classify_gap(thin, g, True, outer)
         if kind == OpeningKind.entrance and any(o.kind == OpeningKind.entrance for o in openings):
             kind, swing = OpeningKind.window, None
         counters[kind.value] = counters.get(kind.value, 0) + 1
         openings.append(Opening(id=f"{kind.value}{counters[kind.value]}", kind=kind,
                                 a=pt(g.a), b=pt(g.b), swing=swing, confidence=0.5))
+    entrances = [o for o in openings if o.kind == OpeningKind.entrance]
+    if len(entrances) > 1:
+        # вход один; дугу «входа» в окне комнаты дают линии балкона. Настоящий вход ведёт
+        # в самое маленькое помещение — прихожую
+        def room_area_at(o):
+            mid = Point((o.a[0] + o.b[0]) / 2 / k, (o.a[1] + o.b[1]) / 2 / k)
+            near = [rp for rp in room_polys if rp.distance(mid) < 2 * t]
+            return min((rp.area for rp in near), default=float("inf"))
+        keep = min(entrances, key=room_area_at)
+        for o in entrances:
+            if o is not keep:
+                o.kind, o.swing = OpeningKind.window, None
+                notes.append(f"{o.id}: второй «вход» ведёт в комнату — считаем окном")
     if not any(o.kind == OpeningKind.entrance for o in openings):
         notes.append("входная дверь не найдена")
 
@@ -408,6 +524,9 @@ def recognize(path: str | Path, use_ocr: bool = True) -> Recognition:
     for i, p in enumerate(room_polys):
         poly = Polygon(p.exterior).simplify(t * 0.2)
         coords = [pt(c) for c in list(poly.exterior.coords)[:-1]]
+        # обрывок без подписи меньше 1 м² — полоса между стеклом и краем плиты, не помещение
+        if label_of.get(i) is None and p.area * k * k < 1e6:
+            continue
         if i in zone_rooms:
             notes.append(f"r{i + 1}: подписи " + " + ".join(f"{z:g}" for z in zones[i])
                          + " в одном помещении — зоны открытой планировки")

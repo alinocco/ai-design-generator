@@ -40,3 +40,25 @@ def test_tiny_lit_room_is_not_bedroom():
     types = {r.id: r.type for r in plan.rooms}
     assert types["r1"] == RoomType.kitchen_living
     assert types["r2"] == RoomType.balcony
+
+
+def test_glazing_between_piers_and_not_furniture():
+    import numpy as np
+    import pytest
+
+    cv2 = pytest.importorskip("cv2")
+    from shapely.geometry import box
+
+    from aidesign.recognition.cv_baseline import find_glazing
+
+    thin = np.zeros((300, 600), np.uint8)
+    # стеклопакет: две линии в 8 px между простенками x<100 и x>500
+    cv2.line(thin, (100, 250), (500, 250), 1, 1)
+    cv2.line(thin, (100, 258), (500, 258), 1, 1)
+    # «кровать» посреди комнаты: тоже двойные линии, но в стены не упирается
+    cv2.rectangle(thin, (200, 60), (380, 180), 1, 1)
+    cv2.rectangle(thin, (206, 66), (374, 174), 1, 1)
+    walls = box(60, 230, 100, 280).union(box(500, 230, 540, 280))
+    g = find_glazing(thin, walls, t=20)
+    assert not g.is_empty
+    assert g.bounds[1] >= 200 and g.bounds[0] <= 110 and g.bounds[2] >= 490
