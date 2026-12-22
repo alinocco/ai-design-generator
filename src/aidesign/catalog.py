@@ -43,11 +43,13 @@ CATALOG: dict[str, Spec] = {s.type: s for s in [
     Spec("nightstand", "Тумба прикроватная", ((450, 400),)),
     Spec("wardrobe", "Шкаф", ((1800, 600), (1200, 600), (900, 600)), clear_front=700),
     Spec("desk", "Рабочий стол", ((1200, 600), (1000, 550)), clear_front=800, near_window=True),
+    Spec("dresser", "Комод", ((1000, 450), (800, 450)), clear_front=600),
     # гостиная
     Spec("sofa", "Диван", ((2200, 950), (1800, 900)), clear_front=700),
     Spec("armchair", "Кресло", ((850, 850),), clear_front=500),
     Spec("tv_stand", "Тумба под ТВ", ((1600, 400), (1200, 400)), clear_front=300),
     Spec("bookcase", "Стеллаж", ((900, 350),), clear_front=600),
+    Spec("sideboard", "Буфет", ((1400, 450), (1000, 450)), clear_front=600),
     # кухня
     # гарнитур: мойка 600 + плита 600 + рабочие поверхности (≥ 600 между мойкой и плитой,
     # ≥ 300 по краям) — от 2,1 м без холодильника; 1,8 м — крайний случай
@@ -71,6 +73,7 @@ CATALOG: dict[str, Spec] = {s.type: s for s in [
     Spec("washer", "Стиральная машина", ((600, 600),), clear_front=600, plumbing=True),
     # прихожая
     Spec("hall_wardrobe", "Шкаф в прихожей", ((1200, 450), (800, 450)), clear_front=700),
+    Spec("shoe_cabinet", "Обувница", ((800, 350), (600, 300)), clear_front=600),
 ]}
 
 
@@ -97,6 +100,9 @@ HOME_ROOMS: dict[str, tuple[RoomType, ...]] = {
     "washer": (RoomType.bathroom, RoomType.kitchen, RoomType.kitchen_living, RoomType.hall),
     "hall_wardrobe": (RoomType.hall, RoomType.corridor),
     "nightstand": (RoomType.bedroom,),
+    "dresser": (RoomType.bedroom, RoomType.living),
+    "sideboard": (RoomType.living, RoomType.kitchen_living, RoomType.kitchen),
+    "shoe_cabinet": (RoomType.hall, RoomType.corridor),
 }
 
 
@@ -128,12 +134,15 @@ def program_for(room_type: RoomType, area_m2: float, remote_work: bool = False,
         bed = ("bed_double", "bed_single") if adults >= 2 and area_m2 >= 8 else ("bed_single",)
         reqs = [R(bed, key="bed"), R(("wardrobe",))]
         reqs.append(R(("desk",), required=False, weight=400 if remote_work else 60))
+        if area_m2 >= 14:  # комод — только когда остаётся место после важного
+            reqs.append(R(("dresser",), required=False, weight=8))
         return reqs
     if room_type == RoomType.living:
         return [R(("sofa",)), R(("tv_stand",)),
                 R(("armchair",), required=False, weight=50),
                 R(("desk",), required=False, weight=300 if remote_work else 40),
-                R(("bookcase",), required=False, weight=30)]
+                R(("bookcase",), required=False, weight=30)] + (
+                [R(("sideboard",), required=False, weight=8)] if area_m2 >= 18 else [])
     # угол — больше рабочих поверхностей без длинной стены; стойка — граница кухни
     # и гостиной; остров — только в просторной кухне-гостиной
     if room_type == RoomType.kitchen:
@@ -159,7 +168,9 @@ def program_for(room_type: RoomType, area_m2: float, remote_work: bool = False,
     if room_type == RoomType.toilet:
         return [R(("toilet",)), R(("sink",), required=False, weight=50)]
     if room_type == RoomType.hall:
-        return [R(("hall_wardrobe",), required=False, weight=150)]
+        return [R(("hall_wardrobe",), required=False, weight=150),
+                R(("shoe_cabinet",), required=False, weight=40)] if area_m2 >= 3.5 else [
+                R(("hall_wardrobe",), required=False, weight=150)]
     return []
 
 

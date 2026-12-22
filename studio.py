@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import streamlit as st
+import streamlit.components.v1 as components
 from shapely.geometry import Polygon
 
 from aidesign.agents import LLMError, Orchestrator, make_client
@@ -16,6 +17,7 @@ from aidesign.catalog import CATALOG, HOME_ROOMS
 from aidesign.geometry.core import room_area_m2, total_area_m2
 from aidesign.geometry.validate import validate_plan
 from aidesign.render.scene import figure, glb
+from aidesign.render.viewer import viewer_html
 from aidesign.render.svg import render_plan
 from aidesign.schemas import Brief, Occupants, Plan, ProjectState, RoomType, Rule, Stage
 from aidesign.schemas.plan import ROOM_NAMES_RU
@@ -407,12 +409,23 @@ with left:
     if mode == "План":
         st.image(svg, width="stretch")
     elif mode == "3D":
-        st.plotly_chart(
-            figure(s, st.checkbox("Показать стены в разрезе", True)), width="stretch"
+        kind = st.radio(
+            "Вид 3D", ["Подробный", "Схема"], horizontal=True, label_visibility="collapsed"
         )
-        st.caption(
-            f"Вращайте мышью. Высоты мебели условные. В GLB стены {(p.ceiling_mm or 2700) / 1000:g} м."
-        )
+        if kind == "Подробный":
+            # Three.js в браузере: мебель с декором, свет, ночь, срез стен, вид изнутри
+            components.html(viewer_html(p, s.layout, height=600), height=610)
+            st.caption(
+                "Вращайте мышью, колесо — масштаб. Нужен интернет: Three.js грузится с jsDelivr. "
+                "Декор (стулья, ковры, шторы, свет) добавляется автоматически и в проект не пишется."
+            )
+        else:
+            st.plotly_chart(
+                figure(s, st.checkbox("Показать стены в разрезе", True)), width="stretch"
+            )
+            st.caption(
+                f"Вращайте мышью. Высоты мебели условные. В GLB стены {(p.ceiling_mm or 2700) / 1000:g} м."
+            )
     elif mode == "Проверки":
         st.caption(
             f"Предварительная проверка. Проходы по настройкам проекта {p.passage_mm} мм, в санузлах 600 мм."
@@ -460,10 +473,11 @@ with left:
             store.save(new)
             ss.notice = new.note
             st.rerun()
-    a, b, c = st.columns(3)
+    a, b, c, d = st.columns(4)
     stem = f"{s.project_id}_v{s.version}" + ("_draft" if blocking else "")
     a.download_button("План SVG", svg, stem + ".svg", "image/svg+xml")
     b.download_button(
         "Проект JSON", s.model_dump_json(indent=2), stem + ".json", "application/json"
     )
     c.download_button("Модель GLB", glb(s), stem + ".glb", "model/gltf-binary")
+    d.download_button("3D HTML", viewer_html(p, s.layout, height=900), stem + "_3d.html", "text/html")

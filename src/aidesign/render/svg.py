@@ -12,7 +12,8 @@ from ..catalog import CATALOG
 SHORT = {"bed_double":"Кровать", "bed_single":"Кровать","nightstand":"Тумба",
          "kitchen_run":"Гарнитур","kitchen_corner":"Угол","bar_counter":"Стойка",
          "kitchen_island":"Остров","hall_wardrobe":"Шкаф","washer":"СМ",
-         "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол."}
+         "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол.",
+         "shoe_cabinet":"Обувн."}
 
 from shapely.geometry import LineString
 from shapely.geometry import Point as SPoint, Polygon

@@ -129,6 +129,15 @@ def meshes(state, cut=True):
             n = max(2, round(w / 550))
             for j in range(n):
                 block(j * w / n + 4, d - 25, w / n - 8, 25, 40, h - 40, "#DBBE9A")
+        elif t in ("dresser", "sideboard", "shoe_cabinet"):
+            h = {"dresser": 850, "sideboard": 850, "shoe_cabinet": 900}[t]
+            block(0, 0, w, d - 20, 0, h, OAK)
+            rows = 3 if t == "dresser" else 1
+            cols = 1 if t == "dresser" else max(2, round(w / 450))
+            for j in range(cols):
+                for k in range(rows):
+                    block(j * w / cols + 4, d - 20, w / cols - 8, 20, 60 + k * (h - 80) / rows,
+                          (h - 80) / rows - 8, "#DBBE9A")
         elif t == "tv_stand":
             # тумба и телевизор на стене над ней, экраном к дивану
             # (поворот 0 — спинка у стены, «смотрит» в комнату, как и диван)
