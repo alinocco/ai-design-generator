@@ -28,6 +28,7 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from ..catalog import CATALOG, Request, Spec
+from ..geometry.zoning import ZONE_OF, room_zones
 from ..geometry.core import (
     door_swing,
     item_polygon,
@@ -76,6 +77,8 @@ VENT_RADIUS = 1000
 # Правила мягкие, но дорогие: штраф меньше веса обязательного предмета (его лучше поставить
 # подальше, чем не поставить вовсе) и больше веса любого необязательного.
 VENT_PENALTY = 3000
+ZONE_PENALTY = 900  # предмет вне своей зоны кухни-гостиной: дороже бонуса «диван напротив ТВ»
+ZONE_GAP = 600  # гостиная мебель не ближе к границе кухонной зоны
 WINDOW_PENALTY = 1500
 # Допуск спинки от опорной стены. Опорные стены берутся по свободному полу, поэтому
 # допуск не нужен; 100 мм сужали проход к унитазу в тесных санузлах ResPlan.
@@ -353,6 +356,10 @@ def solve_room(
         if f.kind == FixtureKind.vent and room.buffer(300).contains(Point(f.at))
     ]
     centers: dict[int, tuple] = {}  # id(опции) → (2·cx, 2·cy) в полуклетках
+    # зоны кухни-гостиной от Зонировщика: предмет вне своей зоны — штраф
+    zones, zones_why = room_zones(plan, plan.room(room_id))
+    zone_by_kind = {z.kind: z for z in zones}
+    off_zone: list = []
 
     lower = [
         room_polygon(r) for r in plan.below_rooms if r.type in ("bedroom", "living")
@@ -638,6 +645,30 @@ def solve_room(
                             m.Add(pen == 0).OnlyEnforceIf(p.Not())
                             objective.append(-wgt * pen)
 
+                    zone = zone_by_kind.get(ZONE_OF.get(alt, ""))
+                    if zone is not None:
+                        inside = m.NewBoolVar("")
+                        m.AddImplication(inside, p)
+                        if zone.kind in ("living", "kitchen"):
+                            # гостиная мебель и гарнитур с холодильником — целиком в своей зоне;
+                            # гостиная начинается на ZONE_GAP дальше границы, чтобы диван и ТВ
+                            # не вставали вплотную к гарнитуру
+                            a0, a1 = (fx, fx + fw) if zone.axis == "x" else (fy, fy + fh)
+                            lo_, hi_ = zone.lo, zone.hi
+                            if zone.kind == "living":
+                                kz = zone_by_kind["kitchen"]
+                                if kz.hi <= zone.lo + 1:
+                                    lo_ += ZONE_GAP
+                                else:
+                                    hi_ -= ZONE_GAP
+                            m.Add(a0 * grid >= math.floor(lo_)).OnlyEnforceIf(inside)
+                            m.Add(a1 * grid <= math.ceil(hi_)).OnlyEnforceIf(inside)
+                        else:
+                            c2 = cx2 if zone.axis == "x" else cy2
+                            m.Add(c2 * grid >= math.floor(2 * zone.lo)).OnlyEnforceIf(inside)
+                            m.Add(c2 * grid <= math.ceil(2 * zone.hi)).OnlyEnforceIf(inside)
+                        objective.append(ZONE_PENALTY * inside - ZONE_PENALTY * p)
+                        off_zone.append((req.key, zone.kind, p, inside))
                     centers[id(opt)] = (cx2, cy2)
                     value = REQUIRED_WEIGHT if req.required else req.weight
                     objective.append(value * p)
@@ -758,6 +789,12 @@ def solve_room(
         res.items.extend(_split(room_id, o, cx, cy, full))
         placed_keys.add(o.req.key)
     res.unplaced = [r.key for r in requests if r.required and r.key not in placed_keys]
+    if zones:
+        res.notes.append("зоны: кухня — " + zones_why + "; гостиная — в другом конце комнаты")
+    names = {"kitchen": "кухонной", "dining": "обеденной", "living": "гостиной"}
+    for key, kind in sorted({(k, z) for k, z, p, v in off_zone
+                             if solver.Value(p) and not solver.Value(v)}):
+        res.notes.append(f"{key}: не поместился в {names[kind]} зоне")
     for key in sorted({k for k, v in far_from_vent if solver.Value(v)}):
         res.notes.append(f"{key}: рядом с вентканалом места нет — гарнитур дальше {VENT_RADIUS} мм")
     for key in sorted({k for k, v in at_window_vars if solver.Value(v)}):

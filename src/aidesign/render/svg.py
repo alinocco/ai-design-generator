@@ -13,6 +13,7 @@ SHORT = {"bed_double":"Кровать", "bed_single":"Кровать","nightstan
          "kitchen_run":"Гарнитур","hall_wardrobe":"Шкаф","washer":"СМ",
          "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол."}
 
+from shapely.geometry import LineString
 from shapely.geometry import Point as SPoint, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import polylabel, unary_union
@@ -85,6 +86,31 @@ def render_plan(
 
     for r, poly in zip(plan.rooms, rooms):
         o.append(f"<path d='{_path(poly)}' fill='{ROOM_FILL[r.type]}' stroke='none'/>")
+    # зоны кухни-гостиной: пунктир по границе кухни и гостиной, подписи у краёв
+    from ..geometry.zoning import room_zones
+
+    zone_ru = {"kitchen": "кухня", "living": "гостиная"}
+    for r, poly in zip(plan.rooms, rooms):
+        zones, _ = room_zones(plan, r)
+        for z in zones:
+            if z.kind not in zone_ru:
+                continue
+            zp = z.polygon(plan)
+            if zp.is_empty:
+                continue
+            if z.kind == "kitchen":
+                x0, y0, x1, y1 = poly.bounds
+                edge = z.hi if any(w.kind == "living" and w.lo >= z.lo for w in zones) else z.lo
+                a, b = ((edge, y0), (edge, y1)) if z.axis == "x" else ((x0, edge), (x1, edge))
+                line = poly.intersection(LineString([a, b]))
+                for seg in getattr(line, "geoms", [line]):
+                    if seg.length:
+                        (ax, ay), (bx, by) = seg.coords[0], seg.coords[-1]
+                        o.append(f"<line x1='{ax:.0f}' y1='{ay:.0f}' x2='{bx:.0f}' y2='{by:.0f}' stroke='{MUTE}' "
+                                 f"stroke-width='{sw * 2:.0f}' stroke-dasharray='{sw * 12:.0f} {sw * 8:.0f}'/>")
+            c = zp.representative_point()
+            o.append(f"<text x='{c.x:.0f}' y='{c.y - font * 2.2:.0f}' font-size='{font * 0.75:.0f}' fill='{MUTE}' "
+                     f"text-anchor='middle' font-style='italic'>зона: {zone_ru[z.kind]}</text>")
 
     o.append(f"<path d='{_path(walls_geometry(plan))}' fill='{INK}' fill-rule='evenodd'/>")
     holes = unary_union([opening_polygon(plan, op) for op in plan.openings])
