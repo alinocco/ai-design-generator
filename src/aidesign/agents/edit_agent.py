@@ -54,8 +54,9 @@ class EditResult:
     move: list[str]
     rooms: list[str]
     reply: str
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # что не удалось понять — правка не применяется
     attempts: int = 1
+    notes: list[str] = field(default_factory=list)  # пояснения кода, правку не блокируют
 
 
 def parse_edit(llm: LLMClient, state: ProjectState, text: str, *, comment_id: str,
@@ -83,7 +84,7 @@ def parse_edit(llm: LLMClient, state: ProjectState, text: str, *, comment_id: st
     conv = actions_to_constraints(actions, state.plan, state.layout, source=ConstraintSource.user,
                                   id_prefix=f"{comment_id}_c", comment_id=comment_id)
     cons, move, notes = reconcile(conv.constraints, conv.move, items)
-    warnings = conv.warnings + notes
+    warnings = conv.warnings
     intent, reply = d.intent, d.reply
     if intent != "change":  # вопрос или «не умею» — действия модели игнорируем
         cons, move = [], []
@@ -94,7 +95,7 @@ def parse_edit(llm: LLMClient, state: ProjectState, text: str, *, comment_id: st
     rooms = affected_rooms(state, cons, move, []) if (cons or move) else []
     if intent == "change" and not (cons or move):
         intent = "question"
-    return EditResult(intent, cons, move, rooms, reply, warnings, res.attempts)
+    return EditResult(intent, cons, move, rooms, reply, warnings, res.attempts, notes)
 
 
 _WINDOW = re.compile(r"\bокн|\bокош", re.I)

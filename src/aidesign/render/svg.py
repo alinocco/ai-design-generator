@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import math
 from html import escape
+from ..catalog import CATALOG
 
+SHORT = {"bed_double":"Кровать", "bed_single":"Кровать","nightstand":"Тумба",
+         "kitchen_run":"Гарнитур","kitchen_corner":"Угол","bar_counter":"Стойка",
+         "kitchen_island":"Остров","hall_wardrobe":"Шкаф","washer":"СМ",
+         "dining_table":"Стол","desk":"Раб. стол","tv_stand":"ТВ","fridge":"Хол.",
+         "shoe_cabinet":"Обувн."}
+
+from shapely.geometry import LineString
 from shapely.geometry import Point as SPoint, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import polylabel, unary_union
@@ -80,6 +88,52 @@ def render_plan(
 
     for r, poly in zip(plan.rooms, rooms):
         o.append(f"<path d='{_path(poly)}' fill='{ROOM_FILL[r.type]}' stroke='none'/>")
+    # зоны кухни-гостиной: пунктир по границе кухни и гостиной, подписи у краёв
+    from ..geometry.zoning import room_zones
+
+    zone_ru = {"kitchen": "кухня", "living": "гостиная"}
+    zone_labels = []  # рисуются поверх мебели, с белой обводкой
+    for r, poly in zip(plan.rooms, rooms):
+        zones, _ = room_zones(plan, r)
+        for z in zones:
+            if z.kind not in zone_ru:
+                continue
+            zp = z.polygon(plan)
+            if zp.is_empty:
+                continue
+            if z.kind == "kitchen":
+                x0, y0, x1, y1 = poly.bounds
+                edge = z.hi if any(w.kind == "living" and w.lo >= z.lo for w in zones) else z.lo
+                a, b = ((edge, y0), (edge, y1)) if z.axis == "x" else ((x0, edge), (x1, edge))
+                line = poly.intersection(LineString([a, b]))
+                for seg in getattr(line, "geoms", [line]):
+                    if seg.length:
+                        (ax, ay), (bx, by) = seg.coords[0], seg.coords[-1]
+                        o.append(f"<line x1='{ax:.0f}' y1='{ay:.0f}' x2='{bx:.0f}' y2='{by:.0f}' stroke='{MUTE}' "
+                                 f"stroke-width='{sw * 2:.0f}' stroke-dasharray='{sw * 12:.0f} {sw * 8:.0f}'/>")
+            # подпись у пунктира, внутри своей зоны: в центре зоны она спорит с названием комнаты
+            kz = next((w for w in zones if w.kind == "kitchen"), None)
+            c = zp.representative_point()
+            x, y = c.x, c.y - font * 2.2
+            if kz is not None and len(zones) > 1:
+                edge = kz.hi if any(w.kind == "living" and w.lo >= kz.lo for w in zones) else kz.lo
+                after = z.lo >= edge - 1  # зона лежит за границей (больше по оси)
+                inner = zp.buffer(-font)
+                if inner.is_empty:
+                    inner = zp
+                if z.axis == "y":
+                    y = edge + font * 1.7 if after else edge - font * 0.9
+                    x = inner.bounds[0] + font * 0.4  # у стены: в центре обычно стоит стол
+                else:
+                    x = edge + font * 0.6 if after else edge - font * 0.6
+                    y = inner.centroid.y
+                anchor = "start" if z.axis == "y" or after else "end"
+            else:
+                anchor = "middle"
+            zone_labels.append(
+                f"<text x='{x:.0f}' y='{y:.0f}' font-size='{font * 0.75:.0f}' fill='{MUTE}' "
+                f"stroke='#FFFFFF' stroke-width='{font * 0.25:.0f}' paint-order='stroke' "
+                f"text-anchor='{anchor}' font-style='italic'>зона: {zone_ru[z.kind]}</text>")
 
     o.append(f"<path d='{_path(walls_geometry(plan))}' fill='{INK}' fill-rule='evenodd'/>")
     holes = unary_union([opening_polygon(plan, op) for op in plan.openings])
@@ -119,8 +173,46 @@ def render_plan(
             o.append(f"<path d='{_path(p)}' fill='#FFFFFF' fill-opacity='0.92' stroke='{stroke}' "
                      f"stroke-width='{sw * 2:.1f}'/>")
             c = p.centroid
-            o.append(f"<text x='{c.x:.0f}' y='{c.y + font * 0.3:.0f}' font-size='{font * 0.75:.0f}' "
-                     f"fill='{MUTE}' text-anchor='middle'>{escape(it.type)}</text>")
+            label = SHORT.get(it.type, CATALOG[it.type].name_ru if it.type in CATALOG else it.type)
+            angle = -90 if p.bounds[3]-p.bounds[1] > (p.bounds[2]-p.bounds[0])*1.15 else 0
+            fs = min(font*.92, max(it.w,it.d)/(len(label)*.69+1), min(it.w,it.d)*.45)
+            o.append(f"<text transform='rotate({angle} {c.x:.0f} {c.y:.0f})' x='{c.x:.0f}' y='{c.y + fs * 0.3:.0f}' font-size='{fs:.0f}' "
+                     f"fill='{MUTE}' text-anchor='middle'>{escape(label)}</text>")
+
+    if layout:
+        # начинка гарнитура: плита — четыре конфорки, мойка — чаша, верхние шкафы — пунктир
+        from shapely import affinity
+
+        from ..geometry.kitchen import kitchen_parts
+
+        kp_all = kitchen_parts(plan, layout)
+        for it in layout.items:
+            kp = kp_all.get(it.id)
+            if kp is None:
+                continue
+
+            def W(u, v, it=it):
+                q = affinity.rotate(SPoint(u, v), it.rotation, origin=(it.w / 2, it.d / 2))
+                return q.x + it.x - it.w / 2, q.y + it.y - it.d / 2
+
+            for mod in kp.modules:
+                cu = (mod.u0 + mod.u1) / 2
+                if mod.kind == "hob":
+                    for du in (-130, 130):
+                        for dv in (180, 420):
+                            x, y = W(cu + du, dv)
+                            o.append(f"<circle cx='{x:.0f}' cy='{y:.0f}' r='85' fill='none' stroke='{INK}' "
+                                     f"stroke-width='{sw * 1.5:.1f}'/>")
+                elif mod.kind == "sink":
+                    pts = [W(mod.u0 + 70, 90), W(mod.u1 - 70, 90), W(mod.u1 - 70, 500), W(mod.u0 + 70, 500)]
+                    o.append("<path d='M" + " L".join(f"{x:.0f} {y:.0f}" for x, y in pts) + f" Z' fill='#E6EEF0' "
+                             f"stroke='{INK}' stroke-width='{sw * 1.5:.1f}'/>")
+                    x, y = W(cu, 300)
+                    o.append(f"<circle cx='{x:.0f}' cy='{y:.0f}' r='30' fill='{INK}'/>")
+            for u0, u1 in kp.upper:
+                (ax, ay), (bx, by) = W(u0, 330), W(u1, 330)
+                o.append(f"<line x1='{ax:.0f}' y1='{ay:.0f}' x2='{bx:.0f}' y2='{by:.0f}' stroke='{MUTE}' "
+                         f"stroke-width='{sw * 1.5:.1f}' stroke-dasharray='{sw * 8:.0f} {sw * 5:.0f}'/>")
 
     for f in plan.fixtures:
         color = ACCENT if f.kind.value.endswith("riser") else MUTE
@@ -142,6 +234,7 @@ def render_plan(
 
     if dims:
         o.extend(_overall_dims(minx, miny, maxx, maxy, font, sw))
+    o.extend(zone_labels)
     o.append("</svg>")
     return "".join(o)
 

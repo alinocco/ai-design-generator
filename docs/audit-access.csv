@@ -1,0 +1,61 @@
+plan,passage,without_doors,conflicts,unknown,manual,compact,codes
+resplan_10076,0,1,0,29,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_10202,0,1,0,27,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_10226,0,0,1,25,0,0,door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_10289,0,0,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_10593,0,1,0,27,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_10668,0,0,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_10752,0,1,1,26,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_10808,0,1,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_10820,0,0,1,25,1,1,area_min compact_size door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_10920,0,1,0,34,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_11049,0,0,1,21,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11078,0,0,1,30,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11097,0,1,1,27,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_11167,0,1,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_11361,0,0,3,34,0,0,area_min door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11372,0,0,4,24,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11457,0,0,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11534,0,1,1,22,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_11611,0,0,0,21,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11645,0,0,0,25,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_117,0,0,0,28,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_11773,0,1,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_11952,0,1,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12143,0,1,0,29,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12165,0,0,1,26,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12279,0,0,1,28,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12322,0,1,0,23,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_1242,0,1,0,27,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12470,0,0,0,29,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_1252,0,0,0,28,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12657,0,1,1,26,0,0,door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12703,0,1,0,27,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12742,0,0,0,28,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12749,0,1,0,24,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_1281,0,0,0,34,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12835,0,1,2,28,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12858,0,0,1,25,0,0,area_min door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_12860,0,1,0,30,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_12989,0,0,1,26,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown not_placed sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13053,0,0,0,28,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13057,0,0,0,27,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13128,0,0,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13165,0,0,0,26,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13249,0,1,2,27,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_13342,0,0,2,30,0,0,area_min daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13346,0,0,0,25,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13373,0,0,0,22,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13402,0,1,0,28,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_13505,0,1,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_entry unknown_gas unknown_structure verify_riser verify_vent
+resplan_13542,0,0,0,21,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13827,0,0,0,25,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13871,0,0,0,26,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13919,0,0,0,23,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_13977,0,0,0,24,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14035,0,0,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14058,0,0,0,26,0,0,daylight_unknown door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14543,0,0,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14675,0,0,1,28,1,1,area_min compact_size door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14714,0,0,0,28,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent
+resplan_14803,0,0,0,25,0,0,door_no_swing height_unknown light_area_unknown sleepers_unknown unknown_below unknown_gas unknown_structure verify_riser verify_vent

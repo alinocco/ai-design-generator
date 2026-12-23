@@ -353,3 +353,51 @@ def test_move_to_other_room(demo_plan, demo_layout):
     got = {(c.rule.value, c.subject, c.room) for c in res.constraints}
     assert got == {("exclude", "washer", "r3"), ("require", "washer", "r1")} and not res.move
     assert set(res.rooms) == {"r1", "r3"}
+
+
+# --- оркестратор: что блокирует правку и что пишется в ответ -------------------------
+
+def _start_demo(demo_plan, edit_reply):
+    llm = FakeLLM([json.dumps({"adults": 2, "actions": []}), edit_reply])
+    orch = Orchestrator(llm)
+    return orch, orch.start(demo_plan, "двое", "p")
+
+
+def test_reconcile_note_does_not_block_edit(demo_plan):
+    # «убери и переставь ванну»: перестановка лишняя, но смысл однозначен — правка применяется
+    orch, t1 = _start_demo(demo_plan, _edit(actions=[_a("убрать", "ванна"), _a("переставить", "ванна")]))
+    t2 = orch.comment(t1.state, "Ванну убери и переставь")
+    assert t2.changed and t2.state.version == 2
+    assert not any(i.type == "bathtub" for i in t2.state.layout.items)
+    assert any("не нужен" in w for w in t2.warnings)
+
+
+def test_unknown_object_still_blocks_edit(demo_plan):
+    orch, t1 = _start_demo(demo_plan, _edit(actions=[_a("убрать", "пианино")]))
+    t2 = orch.comment(t1.state, "Убери пианино")
+    assert not t2.changed and t2.state.version == 1
+
+
+def test_reply_keeps_norms_out_of_critic(demo_plan):
+    orch, t1 = _start_demo(demo_plan, _edit(actions=[_a("убрать", "стол", "спальня")]))
+    t2 = orch.comment(t1.state, "Убери стол из спальни")
+    assert t2.changed
+    assert "Высота помещений" not in t2.reply  # «нет данных» не засоряет ответ
+    if "Замечания Критика" in t2.reply:
+        crit = t2.reply.split("Замечания Критика:")[1]
+        assert "СП " not in crit.split("Ещё")[0]
+
+
+def test_rejected_edit_message_says_not_applied(demo_plan, monkeypatch):
+    import aidesign.agents.orchestrator as orch_mod
+    orch, t1 = _start_demo(demo_plan, _edit(actions=[_a("переставить", "кровать")]))
+    real = orch_mod.generate_layout
+
+    def no_room(*a, **kw):  # солвер «не нашёл» нового места: кровать осталась где была
+        res = real(*a, **kw)
+        prev = {i.id: i for i in t1.state.layout.items}
+        res.layout.items = [prev.get(i.id, i) for i in res.layout.items]
+        return res
+    monkeypatch.setattr(orch_mod, "generate_layout", no_room)
+    t2 = orch.comment(t1.state, "Переставь кровать")
+    assert not t2.changed and t2.reply.startswith("Правка не применена, остаётся версия 1.")
