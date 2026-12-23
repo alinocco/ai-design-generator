@@ -92,6 +92,7 @@ def render_plan(
     from ..geometry.zoning import room_zones
 
     zone_ru = {"kitchen": "кухня", "living": "гостиная"}
+    zone_labels = []  # рисуются поверх мебели, с белой обводкой
     for r, poly in zip(plan.rooms, rooms):
         zones, _ = room_zones(plan, r)
         for z in zones:
@@ -110,9 +111,29 @@ def render_plan(
                         (ax, ay), (bx, by) = seg.coords[0], seg.coords[-1]
                         o.append(f"<line x1='{ax:.0f}' y1='{ay:.0f}' x2='{bx:.0f}' y2='{by:.0f}' stroke='{MUTE}' "
                                  f"stroke-width='{sw * 2:.0f}' stroke-dasharray='{sw * 12:.0f} {sw * 8:.0f}'/>")
+            # подпись у пунктира, внутри своей зоны: в центре зоны она спорит с названием комнаты
+            kz = next((w for w in zones if w.kind == "kitchen"), None)
             c = zp.representative_point()
-            o.append(f"<text x='{c.x:.0f}' y='{c.y - font * 2.2:.0f}' font-size='{font * 0.75:.0f}' fill='{MUTE}' "
-                     f"text-anchor='middle' font-style='italic'>зона: {zone_ru[z.kind]}</text>")
+            x, y = c.x, c.y - font * 2.2
+            if kz is not None and len(zones) > 1:
+                edge = kz.hi if any(w.kind == "living" and w.lo >= kz.lo for w in zones) else kz.lo
+                after = z.lo >= edge - 1  # зона лежит за границей (больше по оси)
+                inner = zp.buffer(-font)
+                if inner.is_empty:
+                    inner = zp
+                if z.axis == "y":
+                    y = edge + font * 1.7 if after else edge - font * 0.9
+                    x = inner.bounds[0] + font * 0.4  # у стены: в центре обычно стоит стол
+                else:
+                    x = edge + font * 0.6 if after else edge - font * 0.6
+                    y = inner.centroid.y
+                anchor = "start" if z.axis == "y" or after else "end"
+            else:
+                anchor = "middle"
+            zone_labels.append(
+                f"<text x='{x:.0f}' y='{y:.0f}' font-size='{font * 0.75:.0f}' fill='{MUTE}' "
+                f"stroke='#FFFFFF' stroke-width='{font * 0.25:.0f}' paint-order='stroke' "
+                f"text-anchor='{anchor}' font-style='italic'>зона: {zone_ru[z.kind]}</text>")
 
     o.append(f"<path d='{_path(walls_geometry(plan))}' fill='{INK}' fill-rule='evenodd'/>")
     holes = unary_union([opening_polygon(plan, op) for op in plan.openings])
@@ -213,6 +234,7 @@ def render_plan(
 
     if dims:
         o.extend(_overall_dims(minx, miny, maxx, maxy, font, sw))
+    o.extend(zone_labels)
     o.append("</svg>")
     return "".join(o)
 
